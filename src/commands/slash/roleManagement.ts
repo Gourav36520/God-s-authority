@@ -140,6 +140,11 @@ export const createRoleCommand: SlashCommand = {
     const botMember = await getBotMember(interaction, guild);
     if (!botMember) return;
 
+    if (botMember.roles.highest.id === guild.id) {
+      await interaction.reply({ content: 'The bot needs a role above @everyone to safely manage newly created roles.', ephemeral: true });
+      return;
+    }
+
     const name = interaction.options.getString('name', true).trim();
     if (!name || name.length > 100) {
       await interaction.reply({ content: 'Role names must be between 1 and 100 characters.', ephemeral: true });
@@ -148,13 +153,24 @@ export const createRoleCommand: SlashCommand = {
 
     try {
       const role = await guild.roles.create({ name, reason: `Created by ${interaction.user.tag} using /create role` });
+      if (!role.editable || botMember.roles.highest.comparePositionTo(role) <= 0) {
+        try {
+          await role.delete('New role failed bot hierarchy safety check');
+        } catch (cleanupError) {
+          console.error('[slash-command] Could not remove newly created role after hierarchy check:', cleanupError);
+          await interaction.reply({ content: `Created ${role}, but the bot cannot safely manage it. Please review or remove the role manually.`, ephemeral: true });
+          return;
+        }
+        await interaction.reply({ content: 'The role was not retained because it is not below the bot’s highest role.', ephemeral: true });
+        return;
+      }
       await interaction.reply({ content: `Created ${role}.`, ephemeral: true });
     } catch (error) {
       console.error('[slash-command] Failed to create role:', error);
       const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
       await interaction.reply({
         content: code === 50013 || code === 50001
-          ? 'The bot lacks permission to create roles.'
+          ? 'The bot lacks permission to create or manage roles.'
           : 'Discord could not create that role. Please check the bot’s permissions and try again.',
         ephemeral: true,
       });
