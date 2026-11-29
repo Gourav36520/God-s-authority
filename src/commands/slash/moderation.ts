@@ -12,7 +12,6 @@ import { updateBotData } from '../../storage/jsonStore.js';
 const MAX_TIMEOUT_MINUTES = 28 * 24 * 60;
 const AUTO_TIMEOUT_MINUTES = 10;
 const AUTO_TIMEOUT_WARNING_THRESHOLD = 3;
-
 type ModerationAction = 'timeout' | 'warn' | 'kick' | 'ban';
 
 async function getGuild(interaction: ChatInputCommandInteraction): Promise<Guild | null> {
@@ -24,10 +23,7 @@ async function getGuild(interaction: ChatInputCommandInteraction): Promise<Guild
   return guild;
 }
 
-async function getBotMember(
-  interaction: ChatInputCommandInteraction,
-  guild: Guild,
-): Promise<GuildMember | null> {
+async function getBotMember(interaction: ChatInputCommandInteraction, guild: Guild): Promise<GuildMember | null> {
   try {
     return guild.members.me ?? await guild.members.fetchMe();
   } catch (error) {
@@ -93,9 +89,12 @@ function getReason(interaction: ChatInputCommandInteraction): string | undefined
   return interaction.options.getString('reason')?.trim() || undefined;
 }
 
-async function executeTimeout(interaction: ChatInputCommandInteraction): Promise<void> {
+async function executeTimeout(
+  interaction: ChatInputCommandInteraction,
+  action: 'timeout',
+): Promise<void> {
   const guild = await getGuild(interaction);
-  if (!guild || !await isAuthorized(interaction, guild, 'timeout')) return;
+  if (!guild || !await isAuthorized(interaction, guild, action)) return;
 
   const durationMinutes = interaction.options.getInteger('duration', true);
   if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > MAX_TIMEOUT_MINUTES) {
@@ -128,7 +127,6 @@ async function executeWarning(interaction: ChatInputCommandInteraction): Promise
   if (!target) return;
 
   const reason = getReason(interaction) ?? 'No reason provided';
-  const issuedAt = new Date();
   let activeWarningCount = 0;
   try {
     await updateBotData((data) => {
@@ -137,7 +135,7 @@ async function executeWarning(interaction: ChatInputCommandInteraction): Promise
       const memberWarnings = (guildWarnings[target.id] ??= []);
       memberWarnings.push({
         issuedBy: interaction.user.id,
-        issuedAt: issuedAt.toISOString(),
+        issuedAt: new Date().toISOString(),
         reason,
         active: true,
       });
@@ -150,12 +148,8 @@ async function executeWarning(interaction: ChatInputCommandInteraction): Promise
   }
 
   if (activeWarningCount === AUTO_TIMEOUT_WARNING_THRESHOLD) {
-    if (!await requireBotPermission(interaction, botMember, PermissionFlagsBits.ModerateMembers)) {
-      // The warning is retained; report that the threshold was reached even if
-      // the bot cannot apply the automatic timeout.
-      await interaction.followUp({ content: `Warning saved. ${target} now has 3 active warnings, but the bot could not apply the automatic 10-minute timeout because it lacks Moderate Members permission.`, ephemeral: true }).catch((error: unknown) => {
-        console.error('[moderation] Could not report failed automatic timeout:', error);
-      });
+    if (!botMember.permissions.has(PermissionFlagsBits.ModerateMembers)) {
+      await interaction.reply({ content: `Warning saved. ${target} now has exactly 3 active warnings, but the bot lacks Moderate Members permission for the automatic 10-minute timeout.`, ephemeral: true });
       return;
     }
     try {
@@ -186,12 +180,11 @@ async function executeOwnerModeration(
 
   const botMember = await getBotMember(interaction, guild);
   if (!botMember) return;
-  const botPermission = action === 'kick' ? PermissionFlagsBits.KickMembers : PermissionFlagsBits.BanMembers;
-  if (!await requireBotPermission(interaction, botMember, botPermission)) return;
+  const permission = action === 'kick' ? PermissionFlagsBits.KickMembers : PermissionFlagsBits.BanMembers;
+  if (!await requireBotPermission(interaction, botMember, permission)) return;
 
   const target = await getTargetMember(interaction, guild, botMember);
   if (!target) return;
-
   try {
     const reason = getReason(interaction);
     if (action === 'kick') await target.kick(reason);
@@ -223,7 +216,7 @@ function moderationCommand(action: ModerationAction): SlashCommand {
   return {
     data,
     async execute(interaction) {
-      if (action === 'timeout') await executeTimeout(interaction);
+      if (action === 'timeout') await executeTimeout(interaction, 'timeout');
       else if (action === 'warn') await executeWarning(interaction);
       else await executeOwnerModeration(interaction, action);
     },

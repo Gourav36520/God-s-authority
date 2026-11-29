@@ -1,15 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 export type AuthorityRoleName = 'whole' | 'manager' | 'admin' | 'mod' | 'staff';
 export type AuthorityLevel = 'manager' | 'admin' | 'mod';
-
-export interface StaffAppointment {
-  appointedBy: string;
-  appointedAt: string;
-  roleId: string;
-}
 
 export interface WarningRecord {
   issuedBy: string;
@@ -24,15 +17,10 @@ export interface GuildRoleConfiguration {
   authorityPermissions?: Partial<Record<AuthorityLevel, string[]>>;
   /** Roles granted access only to the named command. */
   permissionRoles?: Record<string, string[]>;
-  /** Guild-specific dot-prefix command prefix. */
-  prefix?: string;
 }
 
 export interface BotData {
   staffRecords?: Record<string, unknown>;
-  /** Historical staff appointments partitioned by guild ID and user ID. */
-  staffAppointments?: Record<string, Record<string, StaffAppointment[]>>;
-  /** Warning histories partitioned by guild ID and member ID. */
   warnings?: Record<string, Record<string, WarningRecord[]>>;
   /** Retained for compatibility with the original foundation. */
   roleConfigurations?: Record<string, string[]>;
@@ -41,7 +29,7 @@ export interface BotData {
 }
 
 const dataFile = new URL('../../.data/bot-data.json', import.meta.url);
-const dataPath = fileURLToPath(dataFile);
+const dataPath = decodeURIComponent(dataFile.pathname);
 let writeQueue: Promise<void> = Promise.resolve();
 
 /** Read the local JSON store; an absent file represents an empty store. */
