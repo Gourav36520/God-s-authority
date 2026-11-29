@@ -7,6 +7,10 @@ const AUTHORITY_PERMISSIONS: Record<AuthorityLevel, ReadonlySet<string>> = {
   mod: new Set(['nick', 'untimeout', 'voicekick', 'vc move']),
 };
 
+// These commands must be granted only by their own configured permissionRoles,
+// never by a broad Manager, Admin, Mod, or Whole authority role.
+const INDIVIDUAL_ONLY_PERMISSIONS = new Set(['timeout', 'warn', 'staff']);
+
 function normalizePermission(permission: string): string {
   return permission.trim().toLowerCase().replace(/^[/.]+/, '').replace(/\s+/g, ' ');
 }
@@ -14,6 +18,18 @@ function normalizePermission(permission: string): string {
 /** Configuration mutations are deliberately restricted to the real guild owner. */
 export function isServerOwner(guild: Guild, userId: string): boolean {
   return guild.ownerId === userId;
+}
+
+function hasIndividualPermissionRole(
+  permissionRoles: Record<string, string[]> | undefined,
+  permission: string,
+  member: GuildMember,
+): boolean {
+  for (const [configuredPermission, roleIds] of Object.entries(permissionRoles ?? {})) {
+    if (normalizePermission(configuredPermission) !== permission || !Array.isArray(roleIds)) continue;
+    if (roleIds.some((roleId) => typeof roleId === 'string' && member.roles.cache.has(roleId))) return true;
+  }
+  return false;
 }
 
 /** Check bot-managed command permissions; owner-only actions must use ownerOnly. */
@@ -35,16 +51,14 @@ export async function hasCommandPermission(
 
   const data = await loadBotData();
   const configuration = data.guildConfigurations?.[guild.id];
-  const memberRoleIds = member.roles.cache;
-  const configuredPermissionRoleGrants = Object.entries(configuration?.permissionRoles ?? {});
+  const permissionRoles = configuration?.permissionRoles;
 
-  if (options.individualRoleOnly) {
-    return configuredPermissionRoleGrants.some(([configuredPermission, roleIds]) =>
-      normalizePermission(configuredPermission) === normalizedPermission
-        && roleIds.some((roleId) => memberRoleIds.has(roleId)),
-    );
+  // Keep each explicitly configurable command independent of all authority roles.
+  if (options.individualRoleOnly || INDIVIDUAL_ONLY_PERMISSIONS.has(normalizedPermission)) {
+    return hasIndividualPermissionRole(permissionRoles, normalizedPermission, member);
   }
 
+  const memberRoleIds = member.roles.cache;
   const authorityRoles = configuration?.authorityRoles;
   if (options.authorityLevelOnly) {
     const roleId = authorityRoles?.[options.authorityLevelOnly];
@@ -61,8 +75,5 @@ export async function hasCommandPermission(
     if (roleId && memberRoleIds.has(roleId) && AUTHORITY_PERMISSIONS[level].has(normalizedPermission)) return true;
   }
 
-  return configuredPermissionRoleGrants.some(([configuredPermission, roleIds]) =>
-    normalizePermission(configuredPermission) === normalizedPermission
-      && roleIds.some((roleId) => memberRoleIds.has(roleId)),
-  );
+  return hasIndividualPermissionRole(permissionRoles, normalizedPermission, member);
 }
