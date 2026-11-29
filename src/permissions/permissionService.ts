@@ -29,16 +29,17 @@ export async function hasCommandPermission(
   guild: Guild,
   member: GuildMember,
   permission: string,
-  options: { ownerOnly?: boolean } = {},
+  options: {
+    ownerOnly?: boolean;
+    individualRoleOnly?: boolean;
+    authorityLevelOnly?: AuthorityLevel;
+  } = {},
 ): Promise<boolean> {
-  // The actual owner always retains access. Configuration commands should also
-  // explicitly call isServerOwner rather than this general command gate.
   if (isServerOwner(guild, member.id)) return true;
   if (options.ownerOnly) return false;
 
   const normalizedPermission = normalizePermission(permission);
-  // These owner-exclusive moderation commands must not be granted by Whole or
-  // any configured command role. Their functionality is intentionally absent.
+  // These owner-exclusive moderation commands must not be granted by configured roles.
   if (normalizedPermission === 'kick' || normalizedPermission === 'ban') return false;
 
   const data = await loadBotData();
@@ -46,20 +47,28 @@ export async function hasCommandPermission(
   const memberRoleIds = member.roles.cache;
   const authorityRoles = configuration?.authorityRoles;
 
-  // Whole grants ordinary bot-managed command permissions only. It never grants
-  // owner-only operations, Kick, or Ban.
+  if (options.individualRoleOnly) {
+    return Object.entries(configuration?.permissionRoles ?? {}).some(([configuredPermission, roleIds]) =>
+      normalizePermission(configuredPermission) === normalizedPermission
+        && roleIds.some((roleId) => memberRoleIds.has(roleId)),
+    );
+  }
+
+  if (options.authorityLevelOnly) {
+    const roleId = authorityRoles?.[options.authorityLevelOnly];
+    return Boolean(roleId && memberRoleIds.has(roleId));
+  }
+
+  // Whole grants ordinary bot-managed command permissions only.
   if (authorityRoles?.whole && memberRoleIds.has(authorityRoles.whole)) return true;
 
-  // Authority levels have fixed, non-inheriting allowlists; legacy/custom JSON
-  // authorityPermissions are intentionally not used to expand these mappings.
+  // Authority levels have fixed, non-inheriting allowlists.
   const authorityLevels: AuthorityLevel[] = ['manager', 'admin', 'mod'];
   for (const level of authorityLevels) {
     const roleId = authorityRoles?.[level];
     if (roleId && memberRoleIds.has(roleId) && AUTHORITY_PERMISSIONS[level].has(normalizedPermission)) return true;
   }
 
-  // Normalize stored keys too, so existing guild-specific permission role data
-  // continues to work if its key used a slash, dot prefix, or different casing.
   return Object.entries(configuration?.permissionRoles ?? {}).some(([configuredPermission, roleIds]) =>
     normalizePermission(configuredPermission) === normalizedPermission
       && roleIds.some((roleId) => memberRoleIds.has(roleId)),

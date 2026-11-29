@@ -5,6 +5,12 @@ import { fileURLToPath } from 'node:url';
 export type AuthorityRoleName = 'whole' | 'manager' | 'admin' | 'mod' | 'staff';
 export type AuthorityLevel = 'manager' | 'admin' | 'mod';
 
+export interface StaffAppointment {
+  appointedBy: string;
+  appointedAt: string;
+  roleId: string;
+}
+
 export interface GuildRoleConfiguration {
   authorityRoles?: Partial<Record<AuthorityRoleName, string>>;
   /** Explicit command permissions granted to each authority level. */
@@ -17,6 +23,8 @@ export interface GuildRoleConfiguration {
 
 export interface BotData {
   staffRecords?: Record<string, unknown>;
+  /** Historical staff appointments partitioned by guild ID and user ID. */
+  staffAppointments?: Record<string, Record<string, StaffAppointment[]>>;
   /** Retained for compatibility with the original foundation. */
   roleConfigurations?: Record<string, string[]>;
   /** All role configuration is isolated by Discord guild ID. */
