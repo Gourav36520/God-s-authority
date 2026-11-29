@@ -1,6 +1,6 @@
 import type { Message } from 'discord.js';
 import { isServerOwner } from '../../permissions/permissionService.js';
-import { updateBotData } from '../../storage/jsonStore.js';
+import { loadBotData, updateBotData } from '../../storage/jsonStore.js';
 import type { PrefixCommand } from './types.js';
 
 const DEFAULT_PREFIX = '.';
@@ -12,7 +12,9 @@ export const prefixConfigurationCommand: PrefixCommand = {
     if (!guild) return;
 
     if (args.length === 0) {
-      await message.reply(`The current prefix is \\`${(await import('../../storage/jsonStore.js')).loadBotData().then((data) => data.guildConfigurations?.[guild.id]?.prefix ?? DEFAULT_PREFIX)}\\`.`);
+      const data = await loadBotData();
+      const prefix = data.guildConfigurations?.[guild.id]?.prefix ?? DEFAULT_PREFIX;
+      await message.reply(`The current prefix is \`${prefix}\`.`);
       return;
     }
 
@@ -22,7 +24,7 @@ export const prefixConfigurationCommand: PrefixCommand = {
     }
 
     const newPrefix = args[0];
-    if (args.length !== 1 || !newPrefix || /\\s/.test(newPrefix) || newPrefix.length > 5) {
+    if (args.length !== 1 || !newPrefix || /\s/.test(newPrefix) || newPrefix.length > 5) {
       await message.reply('The prefix must be 1–5 characters and cannot contain whitespace.');
       return;
     }
@@ -33,6 +35,6 @@ export const prefixConfigurationCommand: PrefixCommand = {
       configuration.prefix = newPrefix;
     });
 
-    await message.reply(`The prefix is now \\`${newPrefix}\\`.`);
+    await message.reply(`The prefix is now \`${newPrefix}\`.`);
   },
 };

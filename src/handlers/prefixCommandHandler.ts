@@ -1,3 +1,4 @@
+import type { Message } from 'discord.js';
 import { loadBotData } from '../storage/jsonStore.js';
 import type { PrefixCommand } from '../commands/prefix/types.js';
 

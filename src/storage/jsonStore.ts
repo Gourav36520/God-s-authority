@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export type AuthorityRoleName = 'whole' | 'manager' | 'admin' | 'mod' | 'staff';
 export type AuthorityLevel = 'manager' | 'admin' | 'mod';
@@ -23,7 +24,7 @@ export interface BotData {
 }
 
 const dataFile = new URL('../../.data/bot-data.json', import.meta.url);
-const dataPath = decodeURIComponent(dataFile.pathname);
+const dataPath = fileURLToPath(dataFile);
 let writeQueue: Promise<void> = Promise.resolve();
 
 /** Read the local JSON store; an absent file represents an empty store. */
