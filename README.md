@@ -1,11 +1,11 @@
 # God's Authority
 
-A lightweight, modular Discord bot foundation built with TypeScript and discord.js v14. The project includes startup, slash and dot-prefix command handlers, guild slash-command registration, and local JSON persistence.
+A lightweight, modular Discord bot foundation built with TypeScript and discord.js v14. The project includes startup, slash and dot-prefix command handlers, global slash-command registration, and local JSON persistence.
 
 ## Setup
 
 1. Install dependencies with `npm install`.
-2. Copy `.env.example` to `.env` and set `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, and `DISCORD_GUILD_ID`.
+2. Copy `.env.example` to `.env` and set `DISCORD_TOKEN` and `DISCORD_CLIENT_ID`.
 3. Enable the Discord Message Content Intent for dot-prefix messages, and invite the bot with the `applications.commands` scope.
 
 ## Run and register commands

@@ -11,6 +11,5 @@ function requiredEnv(name: string): string {
 export const config = {
   token: requiredEnv('DISCORD_TOKEN'),
   clientId: requiredEnv('DISCORD_CLIENT_ID'),
-  guildId: requiredEnv('DISCORD_GUILD_ID'),
   prefix: '.',
 } as const;
