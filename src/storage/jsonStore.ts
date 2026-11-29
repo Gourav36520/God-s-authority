@@ -1,13 +1,28 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+export type AuthorityRoleName = 'whole' | 'manager' | 'admin' | 'mod' | 'staff';
+export type AuthorityLevel = 'manager' | 'admin' | 'mod';
+
+export interface GuildRoleConfiguration {
+  authorityRoles?: Partial<Record<AuthorityRoleName, string>>;
+  /** Explicit command permissions granted to each authority level. */
+  authorityPermissions?: Partial<Record<AuthorityLevel, string[]>>;
+  /** Roles granted access only to the named command. */
+  permissionRoles?: Record<string, string[]>;
+}
+
 export interface BotData {
   staffRecords?: Record<string, unknown>;
+  /** Retained for compatibility with the original foundation. */
   roleConfigurations?: Record<string, string[]>;
+  /** All role configuration is isolated by Discord guild ID. */
+  guildConfigurations?: Record<string, GuildRoleConfiguration>;
 }
 
 const dataFile = new URL('../../.data/bot-data.json', import.meta.url);
 const dataPath = decodeURIComponent(dataFile.pathname);
+let writeQueue: Promise<void> = Promise.resolve();
 
 /** Read the local JSON store; an absent file represents an empty store. */
 export async function loadBotData(): Promise<BotData> {
@@ -25,4 +40,15 @@ export async function saveBotData(data: BotData): Promise<void> {
   const temporaryPath = `${dataPath}.tmp`;
   await writeFile(temporaryPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
   await rename(temporaryPath, dataPath);
+}
+
+/** Serialize read-modify-write updates so concurrent command changes are not lost. */
+export function updateBotData(update: (data: BotData) => void): Promise<void> {
+  const operation = writeQueue.then(async () => {
+    const data = await loadBotData();
+    update(data);
+    await saveBotData(data);
+  });
+  writeQueue = operation.catch(() => undefined);
+  return operation;
 }
