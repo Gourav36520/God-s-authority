@@ -11,6 +11,13 @@ export interface StaffAppointment {
   roleId: string;
 }
 
+export interface WarningRecord {
+  issuedBy: string;
+  issuedAt: string;
+  reason: string;
+  active: boolean;
+}
+
 export interface GuildRoleConfiguration {
   authorityRoles?: Partial<Record<AuthorityRoleName, string>>;
   /** Explicit command permissions granted to each authority level. */
@@ -25,6 +32,8 @@ export interface BotData {
   staffRecords?: Record<string, unknown>;
   /** Historical staff appointments partitioned by guild ID and user ID. */
   staffAppointments?: Record<string, Record<string, StaffAppointment[]>>;
+  /** Warning histories partitioned by guild ID and member ID. */
+  warnings?: Record<string, Record<string, WarningRecord[]>>;
   /** Retained for compatibility with the original foundation. */
   roleConfigurations?: Record<string, string[]>;
   /** All role configuration is isolated by Discord guild ID. */
