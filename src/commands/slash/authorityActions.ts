@@ -11,11 +11,6 @@ import {
 import type { SlashCommand } from './types.js';
 import { hasCommandPermission } from '../../permissions/permissionService.js';
 
-const adminNames = ['purge', 'lock', 'unlock', 'slowmode'] as const;
-const modNames = ['nick', 'untimeout', 'voicekick', 'vc'] as const;
-type AdminCommandName = typeof adminNames[number];
-type ModCommandName = typeof modNames[number];
-
 async function getGuild(interaction: ChatInputCommandInteraction): Promise<Guild | null> {
   if (interaction.guild) return interaction.guild;
   await interaction.reply({ content: 'This command can only be used in a server.', ephemeral: true });
@@ -25,12 +20,13 @@ async function getGuild(interaction: ChatInputCommandInteraction): Promise<Guild
 async function requireAuthority(
   interaction: ChatInputCommandInteraction,
   level: 'admin' | 'mod',
+  permission: string,
 ): Promise<Guild | null> {
   const guild = await getGuild(interaction);
   if (!guild) return null;
   try {
     const member = await guild.members.fetch(interaction.user.id);
-    if (await hasCommandPermission(guild, member, level)) return guild;
+    if (await hasCommandPermission(guild, member, permission, { authorityLevelOnly: level })) return guild;
   } catch (error) {
     console.error(`[${level}-command] Permission check failed:`, error);
   }
@@ -95,7 +91,7 @@ const purgeCommand: SlashCommand = {
   data: new SlashCommandBuilder().setName('purge').setDescription('Bulk-delete recent messages').setDMPermission(false)
     .addIntegerOption((option) => option.setName('amount').setDescription('Number of messages to delete (1–100)').setMinValue(1).setMaxValue(100).setRequired(true)),
   async execute(interaction) {
-    const guild = await requireAuthority(interaction, 'admin');
+    const guild = await requireAuthority(interaction, 'admin', 'purge');
     if (!guild) return;
     const channel = guildTextChannel(interaction);
     if (!channel) {
@@ -116,7 +112,7 @@ const purgeCommand: SlashCommand = {
 };
 
 async function setChannelLock(interaction: ChatInputCommandInteraction, lock: boolean): Promise<void> {
-  const guild = await requireAuthority(interaction, 'admin');
+  const guild = await requireAuthority(interaction, 'admin', lock ? 'lock' : 'unlock');
   if (!guild) return;
   const channel = interaction.channel;
   if (!channel || channel.isDMBased() || !('permissionOverwrites' in channel)) {
@@ -151,7 +147,7 @@ const slowmodeCommand: SlashCommand = {
   data: new SlashCommandBuilder().setName('slowmode').setDescription('Configure the current channel slowmode').setDMPermission(false)
     .addIntegerOption((option) => option.setName('seconds').setDescription('Slowmode delay in seconds (0–21600)').setMinValue(0).setMaxValue(21600).setRequired(true)),
   async execute(interaction) {
-    const guild = await requireAuthority(interaction, 'admin');
+    const guild = await requireAuthority(interaction, 'admin', 'slowmode');
     if (!guild) return;
     const channel = interaction.channel;
     if (!channel || channel.isDMBased() || !('setRateLimitPerUser' in channel)) {
@@ -174,9 +170,9 @@ const slowmodeCommand: SlashCommand = {
 const nickCommand: SlashCommand = {
   data: new SlashCommandBuilder().setName('nick').setDescription('Change a member nickname').setDMPermission(false)
     .addUserOption((option) => option.setName('member').setDescription('Member to update').setRequired(true))
-    .addStringOption((option) => option.setName('nickname').setDescription('New nickname (empty resets)').setMaxLength(32).setRequired(true)),
+    .addStringOption((option) => option.setName('nickname').setDescription('New nickname').setMaxLength(32).setRequired(true)),
   async execute(interaction) {
-    const guild = await requireAuthority(interaction, 'mod');
+    const guild = await requireAuthority(interaction, 'mod', 'nick');
     if (!guild) return;
     const botMember = await getBotMember(interaction, guild);
     if (!botMember || !await requireBotPermission(interaction, botMember, PermissionFlagsBits.ManageNicknames)) return;
@@ -197,7 +193,7 @@ const untimeoutCommand: SlashCommand = {
   data: new SlashCommandBuilder().setName('untimeout').setDescription('Remove a member timeout').setDMPermission(false)
     .addUserOption((option) => option.setName('member').setDescription('Member to untimeout').setRequired(true)),
   async execute(interaction) {
-    const guild = await requireAuthority(interaction, 'mod');
+    const guild = await requireAuthority(interaction, 'mod', 'untimeout');
     if (!guild) return;
     const botMember = await getBotMember(interaction, guild);
     if (!botMember || !await requireBotPermission(interaction, botMember, PermissionFlagsBits.ModerateMembers)) return;
@@ -217,7 +213,7 @@ const voicekickCommand: SlashCommand = {
   data: new SlashCommandBuilder().setName('voicekick').setDescription('Disconnect a member from voice').setDMPermission(false)
     .addUserOption((option) => option.setName('member').setDescription('Member to disconnect').setRequired(true)),
   async execute(interaction) {
-    const guild = await requireAuthority(interaction, 'mod');
+    const guild = await requireAuthority(interaction, 'mod', 'voicekick');
     if (!guild) return;
     const botMember = await getBotMember(interaction, guild);
     if (!botMember || !await requireBotPermission(interaction, botMember, PermissionFlagsBits.MoveMembers)) return;
@@ -243,7 +239,7 @@ const vcCommand: SlashCommand = {
       .addUserOption((option) => option.setName('member').setDescription('Member to move').setRequired(true))
       .addChannelOption((option) => option.setName('channel').setDescription('Destination voice channel').addChannelTypes(ChannelType.GuildVoice, ChannelType.GuildStageVoice).setRequired(true))),
   async execute(interaction) {
-    const guild = await requireAuthority(interaction, 'mod');
+    const guild = await requireAuthority(interaction, 'mod', 'vc move');
     if (!guild) return;
     const botMember = await getBotMember(interaction, guild);
     if (!botMember || !await requireBotPermission(interaction, botMember, PermissionFlagsBits.MoveMembers)) return;
@@ -264,13 +260,4 @@ const vcCommand: SlashCommand = {
   },
 };
 
-export const authorityActionCommands: SlashCommand[] = [
-  purgeCommand,
-  lockCommand,
-  unlockCommand,
-  slowmodeCommand,
-  nickCommand,
-  untimeoutCommand,
-  voicekickCommand,
-  vcCommand,
-];
+export const authorityActionCommands: SlashCommand[] = [purgeCommand, lockCommand, unlockCommand, slowmodeCommand, nickCommand, untimeoutCommand, voicekickCommand, vcCommand];
