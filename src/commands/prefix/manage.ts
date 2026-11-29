@@ -19,7 +19,7 @@ export const manageCommand: PrefixCommand = {
     const isLookingUpAnotherMember = Boolean(target);
     const permitted = isLookingUpAnotherMember
       ? await hasCommandPermission(guild, member, 'manage', { authorityLevelOnly: 'manager' })
-      : await hasCommandPermission(guild, member, 'manage', { individualRoleOnly: true });
+      : await hasCommandPermission(guild, member, 'manage');
     if (!permitted) {
       await message.reply(isLookingUpAnotherMember
         ? 'Only a Manager or the actual server owner can view another member’s appointments.'

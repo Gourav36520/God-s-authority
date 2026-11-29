@@ -1,5 +1,10 @@
 import type { SlashCommand } from './types.js';
 import { authorityConfigurationCommands } from './authorityConfiguration.js';
+import { addRoleCommand, createRoleCommand, removeRoleCommand } from './roleManagement.js';
 
-// Register future slash command modules in this array.
-export const slashCommands: SlashCommand[] = [...authorityConfigurationCommands];
+export const slashCommands: SlashCommand[] = [
+  ...authorityConfigurationCommands,
+  createRoleCommand,
+  addRoleCommand,
+  removeRoleCommand,
+];

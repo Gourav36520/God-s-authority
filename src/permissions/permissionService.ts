@@ -9,11 +9,7 @@ const AUTHORITY_PERMISSIONS: Record<AuthorityLevel, ReadonlySet<string>> = {
 
 /** Normalize slash paths and dot-prefix names to one permission key. */
 function normalizePermission(permission: string): string {
-  return permission
-    .trim()
-    .toLowerCase()
-    .replace(/^[/.]+/, '')
-    .replace(/\s+/g, ' ');
+  return permission.trim().toLowerCase().replace(/^[/.]+/, '').replace(/\s+/g, ' ');
 }
 
 /** Configuration mutations are deliberately restricted to the real guild owner. */
@@ -39,7 +35,6 @@ export async function hasCommandPermission(
   if (options.ownerOnly) return false;
 
   const normalizedPermission = normalizePermission(permission);
-  // These owner-exclusive moderation commands must not be granted by configured roles.
   if (normalizedPermission === 'kick' || normalizedPermission === 'ban') return false;
 
   const data = await loadBotData();
@@ -56,13 +51,12 @@ export async function hasCommandPermission(
 
   if (options.authorityLevelOnly) {
     const roleId = authorityRoles?.[options.authorityLevelOnly];
-    return Boolean(roleId && memberRoleIds.has(roleId));
+    return AUTHORITY_PERMISSIONS[options.authorityLevelOnly].has(normalizedPermission)
+      && Boolean(roleId && memberRoleIds.has(roleId));
   }
 
-  // Whole grants ordinary bot-managed command permissions only.
   if (authorityRoles?.whole && memberRoleIds.has(authorityRoles.whole)) return true;
 
-  // Authority levels have fixed, non-inheriting allowlists.
   const authorityLevels: AuthorityLevel[] = ['manager', 'admin', 'mod'];
   for (const level of authorityLevels) {
     const roleId = authorityRoles?.[level];
