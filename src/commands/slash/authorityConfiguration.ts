@@ -41,16 +41,18 @@ async function configureRole(
   }
 
   const roleOptionRequired = action.set || (action.kind === 'permission' && !action.optionalRole);
-  const role: Role | null = roleOptionRequired
+  const selectedRole = roleOptionRequired
     ? interaction.options.getRole('role', true)
     : action.kind === 'permission' && action.optionalRole
       ? interaction.options.getRole('role', false)
       : null;
 
-  if (role) {
+  let role: Role | null = null;
+  if (selectedRole) {
     try {
-      const existingRole = await guild.roles.fetch(role.id);
+      const existingRole = await guild.roles.fetch(selectedRole.id);
       if (!existingRole || existingRole.guild.id !== guild.id) throw new Error('Role unavailable');
+      role = existingRole;
     } catch {
       await interaction.reply({ content: 'That role is invalid or no longer exists in this server.', ephemeral: true });
       return;
