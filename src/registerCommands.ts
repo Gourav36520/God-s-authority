@@ -1,4 +1,4 @@
-import { REST, Routes } from 'discord.js';
+import { DiscordAPIError, REST, Routes } from 'discord.js';
 import { config } from './config.js';
 import { slashCommands } from './commands/slash/index.js';
 
@@ -11,5 +11,8 @@ try {
   console.info(`[commands] Registered ${slashCommands.length} global slash command(s).`);
 } catch (error) {
   console.error('[commands] Failed to register slash commands:', error);
+  if (error instanceof DiscordAPIError && error.rawError.errors) {
+    console.dir(error.rawError.errors, { depth: null });
+  }
   process.exitCode = 1;
 }
