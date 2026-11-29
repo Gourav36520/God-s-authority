@@ -133,12 +133,7 @@ async function executeWarning(interaction: ChatInputCommandInteraction): Promise
       data.warnings ??= {};
       const guildWarnings = (data.warnings[guild.id] ??= {});
       const memberWarnings = (guildWarnings[target.id] ??= []);
-      memberWarnings.push({
-        issuedBy: interaction.user.id,
-        issuedAt: new Date().toISOString(),
-        reason,
-        active: true,
-      });
+      memberWarnings.push({ issuedBy: interaction.user.id, issuedAt: new Date().toISOString(), reason, active: true });
       activeWarningCount = memberWarnings.filter((warning) => warning.active).length;
     });
   } catch (error) {
@@ -199,7 +194,7 @@ async function executeOwnerModeration(
 function moderationCommand(action: ModerationAction): SlashCommand {
   const data = new SlashCommandBuilder()
     .setName(action)
-    .setDescription(`${action[0].toUpperCase()}${action.slice(1)} a server member`)
+    .setDescription(`${action.charAt(0).toUpperCase()}${action.slice(1)} a server member`)
     .setDMPermission(false)
     .addUserOption((option) => option.setName('member').setDescription('Member to moderate').setRequired(true));
 
