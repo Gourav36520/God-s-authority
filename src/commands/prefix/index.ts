@@ -1,4 +1,4 @@
-import type { PrefixCommand } from '../prefix/types.js';
+import type { PrefixCommand } from './types.js';
+import { prefixConfigurationCommand } from './prefix.js';
 
-// Register future dot-prefix command modules in this array.
-export const prefixCommands: PrefixCommand[] = [];
+export const prefixCommands: PrefixCommand[] = [prefixConfigurationCommand];

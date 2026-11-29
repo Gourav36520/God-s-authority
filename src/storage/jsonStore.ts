@@ -10,6 +10,8 @@ export interface GuildRoleConfiguration {
   authorityPermissions?: Partial<Record<AuthorityLevel, string[]>>;
   /** Roles granted access only to the named command. */
   permissionRoles?: Record<string, string[]>;
+  /** Guild-specific dot-prefix command prefix. */
+  prefix?: string;
 }
 
 export interface BotData {

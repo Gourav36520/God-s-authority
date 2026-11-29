@@ -27,7 +27,7 @@ client.on('interactionCreate', async (interaction) => {
 
 client.on('messageCreate', async (message) => {
   try {
-    await handlePrefixMessage(message, prefixCommands, config.prefix);
+    await handlePrefixMessage(message, prefixCommands);
   } catch (error) {
     console.error('[prefix-command] Unhandled message error:', error);
   }
