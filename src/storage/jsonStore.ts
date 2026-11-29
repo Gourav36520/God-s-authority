@@ -4,6 +4,12 @@ import { dirname } from 'node:path';
 export type AuthorityRoleName = 'whole' | 'manager' | 'admin' | 'mod' | 'staff';
 export type AuthorityLevel = 'manager' | 'admin' | 'mod';
 
+export interface StaffAppointment {
+  appointedBy: string;
+  appointedAt: string;
+  roleId: string;
+}
+
 export interface WarningRecord {
   issuedBy: string;
   issuedAt: string;
@@ -17,10 +23,14 @@ export interface GuildRoleConfiguration {
   authorityPermissions?: Partial<Record<AuthorityLevel, string[]>>;
   /** Roles granted access only to the named command. */
   permissionRoles?: Record<string, string[]>;
+  /** Guild-specific dot-prefix command prefix. */
+  prefix?: string;
 }
 
 export interface BotData {
   staffRecords?: Record<string, unknown>;
+  /** Historical staff appointments partitioned by guild ID and user ID. */
+  staffAppointments?: Record<string, Record<string, StaffAppointment[]>>;
   warnings?: Record<string, Record<string, WarningRecord[]>>;
   /** Retained for compatibility with the original foundation. */
   roleConfigurations?: Record<string, string[]>;

@@ -1,6 +1,6 @@
 import type { Message } from 'discord.js';
 import { hasCommandPermission } from '../../permissions/permissionService.js';
-import { loadBotData } from '../../storage/jsonStore.js';
+import { loadBotData, type StaffAppointment } from '../../storage/jsonStore.js';
 import type { PrefixCommand } from './types.js';
 
 export const manageCommand: PrefixCommand = {
@@ -35,7 +35,7 @@ export const manageCommand: PrefixCommand = {
       return;
     }
 
-    const history = appointments.map((appointment, index) => {
+    const history = appointments.map((appointment: StaffAppointment, index: number) => {
       const timestamp = Math.floor(new Date(appointment.appointedAt).getTime() / 1000);
       return `${index + 1}. <@${viewedMember.id}> appointed by <@${appointment.appointedBy}> on <t:${timestamp}:F> (role <@&${appointment.roleId}>)`;
     });
