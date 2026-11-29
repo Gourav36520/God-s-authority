@@ -7,7 +7,7 @@ import {
 } from 'discord.js';
 import type { SlashCommand } from './types.js';
 import { hasCommandPermission, isServerOwner } from '../../permissions/permissionService.js';
-import { loadBotData, updateBotData } from '../../storage/jsonStore.js';
+import { updateBotData } from '../../storage/jsonStore.js';
 
 const MAX_TIMEOUT_MINUTES = 28 * 24 * 60;
 const AUTO_TIMEOUT_MINUTES = 10;
@@ -27,20 +27,24 @@ async function getGuild(interaction: ChatInputCommandInteraction): Promise<Guild
 async function getBotMember(
   interaction: ChatInputCommandInteraction,
   guild: Guild,
-  permission: bigint,
 ): Promise<GuildMember | null> {
   try {
-    const botMember = guild.members.me ?? await guild.members.fetchMe();
-    if (!botMember.permissions.has(permission)) {
-      await interaction.reply({ content: 'The bot lacks the required server permission to do that.', ephemeral: true });
-      return null;
-    }
-    return botMember;
+    return guild.members.me ?? await guild.members.fetchMe();
   } catch (error) {
-    console.error('[moderation] Could not verify bot permissions:', error);
-    await interaction.reply({ content: 'Could not verify the bot’s permissions. Please try again.', ephemeral: true });
+    console.error('[moderation] Could not fetch bot member:', error);
+    await interaction.reply({ content: 'Could not verify the bot’s server role. Please try again.', ephemeral: true });
     return null;
   }
+}
+
+async function requireBotPermission(
+  interaction: ChatInputCommandInteraction,
+  botMember: GuildMember,
+  permission: bigint,
+): Promise<boolean> {
+  if (botMember.permissions.has(permission)) return true;
+  await interaction.reply({ content: 'The bot lacks the required server permission to do that.', ephemeral: true });
+  return false;
 }
 
 async function getTargetMember(
@@ -70,11 +74,9 @@ async function isAuthorized(
   action: ModerationAction,
 ): Promise<boolean> {
   if (action === 'kick' || action === 'ban') {
-    if (!isServerOwner(guild, interaction.user.id)) {
-      await interaction.reply({ content: 'Only the actual server owner can use this command.', ephemeral: true });
-      return false;
-    }
-    return true;
+    if (isServerOwner(guild, interaction.user.id)) return true;
+    await interaction.reply({ content: 'Only the actual server owner can use this command.', ephemeral: true });
+    return false;
   }
 
   try {
@@ -91,33 +93,41 @@ function getReason(interaction: ChatInputCommandInteraction): string | undefined
   return interaction.options.getString('reason')?.trim() || undefined;
 }
 
-async function executeTimeout(interaction: ChatInputCommandInteraction, action: 'timeout' | 'warn'): Promise<void> {
+async function executeTimeout(interaction: ChatInputCommandInteraction): Promise<void> {
   const guild = await getGuild(interaction);
-  if (!guild || !await isAuthorized(interaction, guild, action)) return;
+  if (!guild || !await isAuthorized(interaction, guild, 'timeout')) return;
 
-  const durationMinutes = action === 'timeout' ? interaction.options.getInteger('duration', true) : AUTO_TIMEOUT_MINUTES;
-  if (durationMinutes < 1 || durationMinutes > MAX_TIMEOUT_MINUTES) {
+  const durationMinutes = interaction.options.getInteger('duration', true);
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > MAX_TIMEOUT_MINUTES) {
     await interaction.reply({ content: `Duration must be between 1 and ${MAX_TIMEOUT_MINUTES} minutes (28 days).`, ephemeral: true });
     return;
   }
 
-  const botMember = await getBotMember(interaction, guild, action === 'timeout' ? PermissionFlagsBits.ModerateMembers : PermissionFlagsBits.ModerateMembers);
+  const botMember = await getBotMember(interaction, guild);
+  if (!botMember || !await requireBotPermission(interaction, botMember, PermissionFlagsBits.ModerateMembers)) return;
+  const target = await getTargetMember(interaction, guild, botMember);
+  if (!target) return;
+
+  try {
+    const reason = getReason(interaction);
+    await target.timeout(durationMinutes * 60_000, reason);
+    await interaction.reply({ content: `Timed out ${target} for ${durationMinutes} minute(s).${reason ? ` Reason: ${reason}` : ''}`, ephemeral: true });
+  } catch (error) {
+    console.error('[moderation] Timeout failed:', error);
+    await interaction.reply({ content: getApiErrorMessage(error, 'timeout this member'), ephemeral: true });
+  }
+}
+
+async function executeWarning(interaction: ChatInputCommandInteraction): Promise<void> {
+  const guild = await getGuild(interaction);
+  if (!guild || !await isAuthorized(interaction, guild, 'warn')) return;
+
+  const botMember = await getBotMember(interaction, guild);
   if (!botMember) return;
   const target = await getTargetMember(interaction, guild, botMember);
   if (!target) return;
-  const reason = getReason(interaction);
 
-  if (action === 'timeout') {
-    try {
-      await target.timeout(durationMinutes * 60_000, reason);
-      await interaction.reply({ content: `Timed out ${target} for ${durationMinutes} minute(s).${reason ? ` Reason: ${reason}` : ''}`, ephemeral: true });
-    } catch (error) {
-      console.error('[moderation] Timeout failed:', error);
-      await interaction.reply({ content: getApiErrorMessage(error, 'timeout this member'), ephemeral: true });
-    }
-    return;
-  }
-
+  const reason = getReason(interaction) ?? 'No reason provided';
   const issuedAt = new Date();
   let activeWarningCount = 0;
   try {
@@ -125,27 +135,40 @@ async function executeTimeout(interaction: ChatInputCommandInteraction, action: 
       data.warnings ??= {};
       const guildWarnings = (data.warnings[guild.id] ??= {});
       const memberWarnings = (guildWarnings[target.id] ??= []);
-      memberWarnings.push({ issuedBy: interaction.user.id, issuedAt: issuedAt.toISOString(), reason: reason ?? 'No reason provided', active: true });
+      memberWarnings.push({
+        issuedBy: interaction.user.id,
+        issuedAt: issuedAt.toISOString(),
+        reason,
+        active: true,
+      });
       activeWarningCount = memberWarnings.filter((warning) => warning.active).length;
     });
   } catch (error) {
     console.error('[moderation] Could not persist warning:', error);
-    await interaction.reply({ content: 'The warning could not be saved. No moderation action was taken.', ephemeral: true });
+    await interaction.reply({ content: 'The warning could not be saved, so no warning or timeout was issued.', ephemeral: true });
     return;
   }
 
   if (activeWarningCount === AUTO_TIMEOUT_WARNING_THRESHOLD) {
+    if (!await requireBotPermission(interaction, botMember, PermissionFlagsBits.ModerateMembers)) {
+      // The warning is retained; report that the threshold was reached even if
+      // the bot cannot apply the automatic timeout.
+      await interaction.followUp({ content: `Warning saved. ${target} now has 3 active warnings, but the bot could not apply the automatic 10-minute timeout because it lacks Moderate Members permission.`, ephemeral: true }).catch((error: unknown) => {
+        console.error('[moderation] Could not report failed automatic timeout:', error);
+      });
+      return;
+    }
     try {
-      await target.timeout(AUTO_TIMEOUT_MINUTES * 60_000, `Automatic timeout after ${AUTO_TIMEOUT_WARNING_THRESHOLD} active warnings`);
-      await interaction.reply({ content: `Warned ${target}. This is their ${activeWarningCount}rd active warning; they were automatically timed out for 10 minutes.${reason ? ` Reason: ${reason}` : ''}`, ephemeral: true });
+      await target.timeout(AUTO_TIMEOUT_MINUTES * 60_000, 'Automatic timeout after exactly 3 active warnings');
+      await interaction.reply({ content: `Warned ${target}. They now have exactly 3 active warnings and were automatically timed out for 10 minutes.${reason !== 'No reason provided' ? ` Reason: ${reason}` : ''}`, ephemeral: true });
     } catch (error) {
       console.error('[moderation] Warning saved but automatic timeout failed:', error);
-      await interaction.reply({ content: `Warning saved for ${target} (${activeWarningCount} active warnings), but the automatic 10-minute timeout failed: ${getApiErrorMessage(error, 'apply the automatic timeout')}`, ephemeral: true });
+      await interaction.reply({ content: `Warning saved for ${target} (exactly 3 active warnings), but the automatic 10-minute timeout failed: ${getApiErrorMessage(error, 'apply the automatic timeout')}`, ephemeral: true });
     }
     return;
   }
 
-  await interaction.reply({ content: `Warned ${target}. They now have ${activeWarningCount} active warning(s).${reason ? ` Reason: ${reason}` : ''}`, ephemeral: true });
+  await interaction.reply({ content: `Warned ${target}. They now have ${activeWarningCount} active warning(s).${reason !== 'No reason provided' ? ` Reason: ${reason}` : ''}`, ephemeral: true });
 }
 
 function getApiErrorMessage(error: unknown, action: string): string {
@@ -154,12 +177,18 @@ function getApiErrorMessage(error: unknown, action: string): string {
   return `Discord could not ${action}. Check the bot’s permissions and try again.`;
 }
 
-async function executeOwnerModeration(interaction: ChatInputCommandInteraction, action: 'kick' | 'ban'): Promise<void> {
+async function executeOwnerModeration(
+  interaction: ChatInputCommandInteraction,
+  action: 'kick' | 'ban',
+): Promise<void> {
   const guild = await getGuild(interaction);
   if (!guild || !await isAuthorized(interaction, guild, action)) return;
-  const botPermission = action === 'kick' ? PermissionFlagsBits.KickMembers : PermissionFlagsBits.BanMembers;
-  const botMember = await getBotMember(interaction, guild, botPermission);
+
+  const botMember = await getBotMember(interaction, guild);
   if (!botMember) return;
+  const botPermission = action === 'kick' ? PermissionFlagsBits.KickMembers : PermissionFlagsBits.BanMembers;
+  if (!await requireBotPermission(interaction, botMember, botPermission)) return;
+
   const target = await getTargetMember(interaction, guild, botMember);
   if (!target) return;
 
@@ -182,19 +211,21 @@ function moderationCommand(action: ModerationAction): SlashCommand {
     .addUserOption((option) => option.setName('member').setDescription('Member to moderate').setRequired(true));
 
   if (action === 'timeout') {
-    data.addIntegerOption((option) => option.setName('duration').setDescription('Timeout duration in minutes (1–28 days)').setMinValue(1).setMaxValue(MAX_TIMEOUT_MINUTES).setRequired(true));
+    data.addIntegerOption((option) => option
+      .setName('duration')
+      .setDescription('Timeout duration in minutes (1–28 days)')
+      .setMinValue(1)
+      .setMaxValue(MAX_TIMEOUT_MINUTES)
+      .setRequired(true));
   }
-  if (action !== 'ban') {
-    data.addStringOption((option) => option.setName('reason').setDescription('Reason (optional)').setMaxLength(512));
-  } else {
-    data.addStringOption((option) => option.setName('reason').setDescription('Reason (optional)').setMaxLength(512));
-  }
+  data.addStringOption((option) => option.setName('reason').setDescription('Reason (optional)').setMaxLength(512));
 
   return {
     data,
     async execute(interaction) {
-      if (action === 'kick' || action === 'ban') await executeOwnerModeration(interaction, action);
-      else await executeTimeout(interaction, action);
+      if (action === 'timeout') await executeTimeout(interaction);
+      else if (action === 'warn') await executeWarning(interaction);
+      else await executeOwnerModeration(interaction, action);
     },
   };
 }
