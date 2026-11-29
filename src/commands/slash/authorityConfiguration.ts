@@ -7,8 +7,22 @@ import {
 import { isServerOwner } from '../../permissions/permissionService.js';
 
 type ConfigurationAction =
-  | { kind: 'authority'; roleName: AuthorityRoleName; subcommand: string; description: string; set: boolean }
-  | { kind: 'permission'; permission: string; subcommand: string; description: string; set: boolean };
+  | {
+      kind: 'authority';
+      roleName: AuthorityRoleName;
+      subcommand: string;
+      description: string;
+      set: boolean;
+    }
+  | {
+      kind: 'permission';
+      permission: string;
+      subcommand: string;
+      description: string;
+      set: boolean;
+      optionalRole?: boolean;
+      fallbackAuthorityRole?: AuthorityRoleName;
+    };
 
 async function configureRole(
   interaction: ChatInputCommandInteraction,
@@ -20,12 +34,19 @@ async function configureRole(
     return;
   }
 
+  // Deliberately check the actual guild owner, never a configured bot role.
   if (!isServerOwner(guild, interaction.user.id)) {
     await interaction.reply({ content: 'Only the actual server owner can change role configurations.', ephemeral: true });
     return;
   }
 
-  const role: Role | null = action.set ? interaction.options.getRole('role', true) : null;
+  const roleOptionRequired = action.set || (action.kind === 'permission' && !action.optionalRole);
+  const role: Role | null = roleOptionRequired
+    ? interaction.options.getRole('role', true)
+    : action.kind === 'permission' && action.optionalRole
+      ? interaction.options.getRole('role', false)
+      : null;
+
   if (role) {
     try {
       const existingRole = await guild.roles.fetch(role.id);
@@ -45,17 +66,25 @@ async function configureRole(
       if (action.set && role) configuration.authorityRoles[action.roleName] = role.id;
       else delete configuration.authorityRoles[action.roleName];
       if (Object.keys(configuration.authorityRoles).length === 0) delete configuration.authorityRoles;
-    } else {
+    } else if (role) {
       configuration.permissionRoles ??= {};
       const roleIds = configuration.permissionRoles[action.permission] ?? [];
-      if (action.set && role && !roleIds.includes(role.id)) roleIds.push(role.id);
-      if (!action.set && roleIds.length > 0) {
-        // remove is intentionally a complete reset for this command's configured roles.
-        delete configuration.permissionRoles[action.permission];
-      } else if (action.set) {
+      if (action.set) {
+        if (!roleIds.includes(role.id)) roleIds.push(role.id);
         configuration.permissionRoles[action.permission] = roleIds;
+      } else {
+        const remainingRoleIds = roleIds.filter((roleId) => roleId !== role.id);
+        if (remainingRoleIds.length > 0) {
+          configuration.permissionRoles[action.permission] = remainingRoleIds;
+        } else {
+          delete configuration.permissionRoles[action.permission];
+        }
       }
       if (Object.keys(configuration.permissionRoles).length === 0) delete configuration.permissionRoles;
+    } else if (action.fallbackAuthorityRole) {
+      configuration.authorityRoles ??= {};
+      delete configuration.authorityRoles[action.fallbackAuthorityRole];
+      if (Object.keys(configuration.authorityRoles).length === 0) delete configuration.authorityRoles;
     }
 
     if (Object.keys(configuration).length === 0) delete data.guildConfigurations[guild.id];
@@ -64,7 +93,9 @@ async function configureRole(
 
   const confirmation = action.set && role
     ? `Configured ${role} for this server.`
-    : `Removed the ${action.kind === 'authority' ? `${action.roleName} authority` : `command permission role for ${action.permission}`} configuration.`;
+    : action.kind === 'permission' && role
+      ? `Removed ${role} from the configured roles for /${action.permission}.`
+      : `Removed the ${action.kind === 'authority' ? `${action.roleName} authority` : `${action.fallbackAuthorityRole ?? ''} role`} configuration.`;
   await interaction.reply({ content: confirmation, ephemeral: true });
 }
 
@@ -77,10 +108,15 @@ function createRoleConfigurationCommand(
   for (const action of actions) {
     data.addSubcommand((subcommand) => {
       subcommand.setName(action.subcommand).setDescription(action.description);
-      if (action.set) {
-        subcommand.addRoleOption((option) =>
-          option.setName('role').setDescription('Role to configure').setRequired(true),
-        );
+      const needsRoleOption = action.set || action.kind === 'permission';
+      if (needsRoleOption) {
+        subcommand.addRoleOption((option) => {
+          option.setName('role').setDescription('Role to configure');
+          if (action.set || (action.kind === 'permission' && !action.optionalRole)) {
+            option.setRequired(true);
+          }
+          return option;
+        });
       }
       return subcommand;
     });
@@ -89,7 +125,13 @@ function createRoleConfigurationCommand(
   return {
     data,
     async execute(interaction) {
-      const action = actions.find(({ subcommand }) => subcommand === interaction.options.getSubcommand());
+      const selectedSubcommand = interaction.options.getSubcommand();
+      let action = actions.find(({ subcommand }) => subcommand === selectedSubcommand);
+      // /staff remove clears Staff authority without a role, or removes only the
+      // selected command-access role when a role is supplied.
+      if (commandName === 'staff' && selectedSubcommand === 'remove') {
+        action = actions.find((candidate) => candidate.kind === 'permission' && candidate.optionalRole);
+      }
       if (!action) {
         await interaction.reply({ content: 'Unknown configuration action.', ephemeral: true });
         return;
@@ -113,7 +155,7 @@ const permissionCommand = (commandName: string): SlashCommand => createRoleConfi
   `Configure roles allowed to use /${commandName} commands`,
   [
     { kind: 'permission', permission: commandName, subcommand: 'add', description: `Add a role for /${commandName}`, set: true },
-    { kind: 'permission', permission: commandName, subcommand: 'remove', description: `Remove configured roles for /${commandName}`, set: false },
+    { kind: 'permission', permission: commandName, subcommand: 'remove', description: `Remove a role for /${commandName}`, set: false },
   ],
 );
 
@@ -123,9 +165,16 @@ export const authorityConfigurationCommands: SlashCommand[] = [
   authorityCommand('mod', 'Configure the Mod authority role', 'mod'),
   createRoleConfigurationCommand('staff', 'Configure the Staff role and /staff command access', [
     { kind: 'authority', roleName: 'staff', subcommand: 'set', description: 'Set the Staff role', set: true },
-    { kind: 'authority', roleName: 'staff', subcommand: 'remove', description: 'Remove the Staff role', set: false },
+    {
+      kind: 'permission',
+      permission: 'staff',
+      subcommand: 'remove',
+      description: 'Remove the Staff role, or remove a selected /staff access role',
+      set: false,
+      optionalRole: true,
+      fallbackAuthorityRole: 'staff',
+    },
     { kind: 'permission', permission: 'staff', subcommand: 'add', description: 'Add a role for /staff commands', set: true },
-    { kind: 'permission', permission: 'staff', subcommand: 'remove-access', description: 'Remove configured /staff command roles', set: false },
   ]),
   createRoleConfigurationCommand('manage', 'Configure the master Whole permission role', [
     { kind: 'authority', roleName: 'whole', subcommand: 'whole', description: 'Set the Whole role', set: true },
