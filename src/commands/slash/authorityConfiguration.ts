@@ -152,12 +152,12 @@ const authorityCommand = (
   { kind: 'authority', roleName, subcommand: 'remove', description: `Remove the ${roleName} role`, set: false },
 ]);
 
-const permissionCommand = (commandName: string): SlashCommand => createRoleConfigurationCommand(
+const permissionCommand = (commandName: string, permissionName: string): SlashCommand => createRoleConfigurationCommand(
   commandName,
-  `Configure roles allowed to use /${commandName} commands`,
+  `Configure roles allowed to use /${permissionName} commands`,
   [
-    { kind: 'permission', permission: commandName, subcommand: 'add', description: `Add a role for /${commandName}`, set: true },
-    { kind: 'permission', permission: commandName, subcommand: 'remove', description: `Remove a role for /${commandName}`, set: false },
+    { kind: 'permission', permission: permissionName, subcommand: 'add', description: `Add a role for /${permissionName}`, set: true },
+    { kind: 'permission', permission: permissionName, subcommand: 'remove', description: `Remove a role for /${permissionName}`, set: false },
   ],
 );
 
@@ -182,6 +182,6 @@ export const authorityConfigurationCommands: SlashCommand[] = [
     { kind: 'authority', roleName: 'whole', subcommand: 'whole', description: 'Set the Whole role', set: true },
     { kind: 'authority', roleName: 'whole', subcommand: 'remove', description: 'Remove the Whole role', set: false },
   ]),
-  permissionCommand('timeout'),
-  permissionCommand('warn'),
+  permissionCommand('timeout-permissions', 'timeout'),
+  permissionCommand('warn-permissions', 'warn'),
 ];
