@@ -10,6 +10,7 @@ import {
 } from 'discord.js';
 import type { SlashCommand } from './types.js';
 import { hasCommandPermission } from '../../permissions/permissionService.js';
+import { purgeMessages } from '../shared/purge.js';
 
 async function getGuild(interaction: ChatInputCommandInteraction): Promise<Guild | null> {
   if (interaction.guild) return interaction.guild;
@@ -102,8 +103,12 @@ const purgeCommand: SlashCommand = {
     if (!botMember || !await requireBotPermission(interaction, botMember, PermissionFlagsBits.ManageMessages)) return;
     const amount = interaction.options.getInteger('amount', true);
     try {
-      const deleted = await channel.bulkDelete(amount, true);
-      await interaction.reply({ content: `Deleted ${deleted.size} recent message(s).`, ephemeral: true });
+      const deleted = await purgeMessages(
+        amount,
+        (limit, before) => channel.messages.fetch({ limit, ...(before ? { before } : {}) }),
+        (messages, filterOld) => channel.bulkDelete(messages, filterOld),
+      );
+      await interaction.reply({ content: `Deleted ${deleted} message(s).`, ephemeral: true });
     } catch (error) {
       console.error('[admin-command] Purge failed:', error);
       await interaction.reply({ content: apiError(error, 'bulk-delete messages'), ephemeral: true });

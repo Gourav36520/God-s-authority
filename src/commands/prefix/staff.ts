@@ -1,13 +1,16 @@
+import { PermissionFlagsBits } from 'discord.js';
 import type { Message } from 'discord.js';
 import { hasCommandPermission } from '../../permissions/permissionService.js';
 import { loadBotData, updateBotData } from '../../storage/jsonStore.js';
 import type { PrefixCommand } from './types.js';
+import { canUsePrefixPermission } from './shared.js';
 
 export const staffCommand: PrefixCommand = {
   name: 'staff',
   async execute(message: Message, args: string[]): Promise<void> {
     const guild = message.guild;
-    if (!guild) return;
+    const actor = message.member;
+    if (!guild || !actor) return;
 
     const member = message.mentions.members?.first();
     if (args.length !== 1 || !member) {
@@ -15,7 +18,7 @@ export const staffCommand: PrefixCommand = {
       return;
     }
 
-    if (!await hasCommandPermission(guild, message.member!, 'staff', { individualRoleOnly: true })) {
+    if (!await canUsePrefixPermission(message, 'staff', undefined, true)) {
       await message.reply('You do not have permission to appoint staff.');
       return;
     }
@@ -28,12 +31,24 @@ export const staffCommand: PrefixCommand = {
     }
 
     try {
+      const botMember = guild.members.me ?? await guild.members.fetchMe();
+      if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
+        await message.reply('The bot needs the Manage Roles permission to appoint Staff.');
+        return;
+      }
       const [fetchedMember, staffRole] = await Promise.all([
         guild.members.fetch(member.id),
         guild.roles.fetch(staffRoleId),
       ]);
       if (!staffRole || staffRole.guild.id !== guild.id || fetchedMember.guild.id !== guild.id) {
         await message.reply('The mentioned member or configured Staff role is invalid.');
+        return;
+      }
+      if (fetchedMember.id === guild.ownerId
+        || botMember.roles.highest.comparePositionTo(fetchedMember.roles.highest) <= 0
+        || botMember.roles.highest.comparePositionTo(staffRole) <= 0
+        || staffRole.managed) {
+        await message.reply('The Staff role or target member is not manageable because of server role hierarchy.');
         return;
       }
       if (fetchedMember.roles.cache.has(staffRole.id)) {

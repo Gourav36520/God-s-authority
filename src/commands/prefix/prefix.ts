@@ -18,8 +18,11 @@ export const prefixConfigurationCommand: PrefixCommand = {
       return;
     }
 
-    if (!isServerOwner(guild, message.author.id)) {
-      await message.reply('Only the actual server owner can change the prefix.');
+    const data = await loadBotData();
+    const wholeRoleId = data.guildConfigurations?.[guild.id]?.authorityRoles?.whole;
+    const isWhole = Boolean(wholeRoleId && message.member?.roles.cache.has(wholeRoleId));
+    if (!isServerOwner(guild, message.author.id) && !isWhole) {
+      await message.reply('Only the actual server owner or configured Whole role can change the prefix.');
       return;
     }
 
@@ -29,9 +32,9 @@ export const prefixConfigurationCommand: PrefixCommand = {
       return;
     }
 
-    await updateBotData((data) => {
-      data.guildConfigurations ??= {};
-      const configuration = (data.guildConfigurations[guild.id] ??= {});
+    await updateBotData((botData) => {
+      botData.guildConfigurations ??= {};
+      const configuration = (botData.guildConfigurations[guild.id] ??= {});
       configuration.prefix = newPrefix;
     });
 

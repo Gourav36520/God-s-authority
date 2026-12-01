@@ -43,7 +43,7 @@ export async function resolveTargetMember(message: Message, token?: string): Pro
   if (!guild || !token) return null;
   const mentioned = message.mentions.members?.first();
   if (mentioned && (token === `<@${mentioned.id}>` || token === `<@!${mentioned.id}>` || token === mentioned.id)) return mentioned;
-  const id = token.match(/^<@!?([0-9]{17,20})>$/)?.[1] ?? ( /^[0-9]{17,20}$/.test(token) ? token : undefined );
+  const id = token.match(/^<@!?([0-9]{17,20})>$/)?.[1] ?? (/^[0-9]{17,20}$/.test(token) ? token : undefined);
   if (!id) return null;
   try {
     return await guild.members.fetch(id);
@@ -75,11 +75,12 @@ export async function getAssignablePrefixRole(message: Message, name: string) {
   const guild = message.guild;
   if (!guild) return null;
   const byId = name.match(/^<@&([0-9]{17,20})>$/)?.[1];
-  const role = byId ? await guild.roles.fetch(byId).catch(() => null) : (await findRoleByName(message, name)).role;
+  const matches = byId ? null : await findRoleByName(message, name);
+  const role = byId ? await guild.roles.fetch(byId).catch(() => null) : matches?.role ?? null;
   if (!role) {
-    const { ambiguous } = await findRoleByName(message, name);
-    if (ambiguous.length > 1) await message.reply(`That role name is ambiguous. Matches: ${ambiguous.join(', ')}. Please be more specific.`);
-    else await message.reply('Could not find that role.');
+    if ((matches?.ambiguous.length ?? 0) > 1) {
+      await message.reply(`That role name is ambiguous. Matches: ${matches!.ambiguous.join(', ')}. Please be more specific.`);
+    } else await message.reply('Could not find that role.');
     return null;
   }
   if (role.id === guild.id || role.managed) {
@@ -102,8 +103,8 @@ export async function getManageablePrefixMember(message: Message, target: GuildM
   const guild = message.guild;
   if (!guild) return false;
   const botMember = guild.members.me ?? await guild.members.fetchMe().catch(() => null);
-  if (!botMember || !botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
-    await message.reply('The bot needs the Manage Roles permission to do that.');
+  if (!botMember) {
+    await message.reply('Could not verify the bot’s server role. Please try again.');
     return false;
   }
   if (target.id === guild.ownerId || botMember.roles.highest.comparePositionTo(target.roles.highest) <= 0) {
