@@ -23,9 +23,11 @@ async function runWarn(message: Message, args: string[]): Promise<void> {
   const target = await getTarget(message, args, '.warn @user [reason]');
   if (!guild || !target) return;
   if (!await canUsePrefixPermission(message, 'warn', undefined, true)) {
-    await message.reply('Only the server owner, Whole, or a role configured for /warn can use this command.'); return;
+    await message.reply('Only the server owner, Whole, or a role configured for /warn can use this command.');
+    return;
   }
   if (!await getManageablePrefixMember(message, target)) return;
+
   const reason = reasonFrom(args, 1);
   let count = 0;
   try {
@@ -38,24 +40,33 @@ async function runWarn(message: Message, args: string[]): Promise<void> {
     });
   } catch (error) {
     console.error('[prefix-command] Could not persist warning:', error);
-    await message.reply('The warning could not be saved.'); return;
+    await message.reply('The warning could not be saved.');
+    return;
   }
 
   let action = 'Warn';
-  let dmReason = reason;
-  if (count === 3 && await hasBotPermission(message, PermissionFlagsBits.ModerateMembers)) {
+  let notificationAction = 'Warn';
+  if (count === 3) {
     try {
-      await target.timeout(10 * 60_000, 'Automatic timeout after exactly 3 active warnings');
-      action += ' (automatic timeout 10m)';
-      dmReason = `${reason} (automatic timeout 10m after exactly 3 active warnings)`;
+      const botMember = guild.members.me ?? await guild.members.fetchMe();
+      if (!botMember.permissions.has(PermissionFlagsBits.ModerateMembers)) {
+        action = 'Warn (automatic timeout failed)';
+        notificationAction = action;
+      } else {
+        await target.timeout(10 * 60_000, 'Automatic timeout after exactly 3 active warnings');
+        action = 'Warn (automatic timeout 10m)';
+        notificationAction = action;
+      }
     } catch (error) {
       console.error('[prefix-command] Automatic warning timeout failed:', error);
+      action = 'Warn (automatic timeout failed)';
+      notificationAction = action;
     }
   }
-  const dmSent = await notifyModeratedUser(target.user, `Warn${action.includes('automatic') ? ' and automatic timeout 10m' : ''}`, dmReason);
+
+  const dmSent = await notifyModeratedUser(target.user, notificationAction, reason);
   await replyWithModerationEmbed(message, {
-    member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action,
-    reason, dmSent,
+    member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action, reason, dmSent,
   });
 }
 
@@ -79,34 +90,53 @@ async function runTimeout(message: Message, args: string[], remove = false): Pro
   const target = await getTarget(message, args, remove ? '.untimeout @user' : '.timeout @user 10m [reason]');
   if (!target) return;
   if (!await canUsePrefixPermission(message, remove ? 'untimeout' : 'timeout', remove ? 'mod' : undefined, !remove)) {
-    await message.reply(`You do not have permission to ${remove ? 'remove timeouts' : 'use /timeout'}.`); return;
+    await message.reply(`You do not have permission to ${remove ? 'remove timeouts' : 'use /timeout'}.`);
+    return;
   }
   if (!await getManageablePrefixMember(message, target)) return;
   if (!await hasBotPermission(message, PermissionFlagsBits.ModerateMembers)) return;
+
   if (remove) {
     try {
       await target.timeout(null, `Timeout removed by ${message.author.tag}`);
       const dmSent = await notifyModeratedUser(target.user, 'Untimeout');
-      await replyWithModerationEmbed(message, { member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action: 'Untimeout', dmSent });
-    } catch (error) { console.error('[prefix-command] Untimeout failed:', error); await message.reply('Discord could not remove this timeout.'); }
+      await replyWithModerationEmbed(message, {
+        member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action: 'Untimeout', dmSent,
+      });
+    } catch (error) {
+      console.error('[prefix-command] Untimeout failed:', error);
+      await message.reply('Discord could not remove this timeout.');
+    }
     return;
   }
+
   const minutes = timeoutMinutes(args[1]);
-  if (!minutes) { await message.reply('Usage: .timeout @user <duration, e.g. 10m, 2h, 1d> [reason] (maximum 28 days).'); return; }
+  if (!minutes) {
+    await message.reply('Usage: .timeout @user <duration, e.g. 10m, 2h, 1d> [reason] (maximum 28 days).');
+    return;
+  }
   const reason = reasonFrom(args, 2);
   try {
     await target.timeout(minutes * 60_000, reason);
     const action = `Timeout ${formatDuration(minutes)}`;
     const dmSent = await notifyModeratedUser(target.user, action, reason);
-    await replyWithModerationEmbed(message, { member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action, reason, dmSent });
-  } catch (error) { console.error('[prefix-command] Timeout failed:', error); await message.reply('Discord could not timeout this member. Check the bot’s permissions and role hierarchy.'); }
+    await replyWithModerationEmbed(message, {
+      member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action, reason, dmSent,
+    });
+  } catch (error) {
+    console.error('[prefix-command] Timeout failed:', error);
+    await message.reply('Discord could not timeout this member. Check the bot’s permissions and role hierarchy.');
+  }
 }
 
 async function runOwnerModeration(message: Message, args: string[], action: 'kick' | 'ban'): Promise<void> {
   const guild = message.guild;
   const target = await getTarget(message, args, `.${action} @user [reason]`);
   if (!guild || !target) return;
-  if (!isServerOwner(guild, message.author.id)) { await message.reply('Only the actual server owner can use this command.'); return; }
+  if (!isServerOwner(guild, message.author.id)) {
+    await message.reply('Only the actual server owner can use this command.');
+    return;
+  }
   if (!await getManageablePrefixMember(message, target)) return;
   const permission = action === 'kick' ? PermissionFlagsBits.KickMembers : PermissionFlagsBits.BanMembers;
   if (!await hasBotPermission(message, permission)) return;
@@ -116,8 +146,13 @@ async function runOwnerModeration(message: Message, args: string[], action: 'kic
     else await target.ban({ reason });
     const label = action === 'kick' ? 'Kick' : 'Ban';
     const dmSent = await notifyModeratedUser(target.user, label, reason);
-    await replyWithModerationEmbed(message, { member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action: label, reason, dmSent });
-  } catch (error) { console.error(`[prefix-command] ${action} failed:`, error); await message.reply(`Discord could not ${action} this member. Check bot permissions and role hierarchy.`); }
+    await replyWithModerationEmbed(message, {
+      member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action: label, reason, dmSent,
+    });
+  } catch (error) {
+    console.error(`[prefix-command] ${action} failed:`, error);
+    await message.reply(`Discord could not ${action} this member. Check bot permissions and role hierarchy.`);
+  }
 }
 
 export const moderationPrefixCommands: PrefixCommand[] = [
