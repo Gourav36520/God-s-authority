@@ -1,9 +1,9 @@
 import { PermissionFlagsBits } from 'discord.js';
 import type { Message } from 'discord.js';
-import { hasCommandPermission } from '../../permissions/permissionService.js';
-import { loadBotData, updateBotData } from '../../storage/jsonStore.js';
 import type { PrefixCommand } from './types.js';
+import { loadBotData, updateBotData } from '../../storage/jsonStore.js';
 import { canUsePrefixPermission } from './shared.js';
+import { notifyModeratedUser, replyWithModerationEmbed } from '../shared/moderationConfirmation.js';
 
 export const staffCommand: PrefixCommand = {
   name: 'staff',
@@ -61,14 +61,14 @@ export const staffCommand: PrefixCommand = {
         botData.staffAppointments ??= {};
         const guildAppointments = (botData.staffAppointments[guild.id] ??= {});
         const appointments = (guildAppointments[fetchedMember.id] ??= []);
-        appointments.push({
-          appointedBy: message.author.id,
-          appointedAt: new Date().toISOString(),
-          roleId: staffRole.id,
-        });
+        appointments.push({ appointedBy: message.author.id, appointedAt: new Date().toISOString(), roleId: staffRole.id });
       });
 
-      await message.reply(`Appointed ${fetchedMember} as Staff.`);
+      const action = 'Staff appointment';
+      const dmSent = await notifyModeratedUser(fetchedMember.user, action);
+      await replyWithModerationEmbed(message, {
+        member: `<@${fetchedMember.id}>`, moderator: `<@${message.author.id}>`, action, dmSent,
+      });
     } catch (error) {
       console.error('[prefix-command] Failed to appoint staff:', error);
       await message.reply('Could not validate the member or Staff role, or assign the role.');

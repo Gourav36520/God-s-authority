@@ -1,8 +1,9 @@
 import { PermissionFlagsBits, type Message } from 'discord.js';
-import { hasCommandPermission, isServerOwner } from '../../permissions/permissionService.js';
+import { isServerOwner } from '../../permissions/permissionService.js';
 import { loadBotData, updateBotData } from '../../storage/jsonStore.js';
 import type { PrefixCommand } from './types.js';
 import { canUsePrefixPermission, getManageablePrefixMember, hasBotPermission, resolveTargetMember } from './shared.js';
+import { notifyModeratedUser, replyWithModerationEmbed } from '../shared/moderationConfirmation.js';
 
 const DEFAULT_REASON = 'No reason provided';
 const MAX_TIMEOUT_MINUTES = 28 * 24 * 60;
@@ -24,6 +25,7 @@ async function runWarn(message: Message, args: string[]): Promise<void> {
   if (!await canUsePrefixPermission(message, 'warn', undefined, true)) {
     await message.reply('Only the server owner, Whole, or a role configured for /warn can use this command.'); return;
   }
+  if (!await getManageablePrefixMember(message, target)) return;
   const reason = reasonFrom(args, 1);
   let count = 0;
   try {
@@ -38,12 +40,23 @@ async function runWarn(message: Message, args: string[]): Promise<void> {
     console.error('[prefix-command] Could not persist warning:', error);
     await message.reply('The warning could not be saved.'); return;
   }
-  await message.reply(`Warned ${target}. They now have ${count} active warning(s). Reason: ${reason}`);
-  if (count === 3) {
-    if (!await hasBotPermission(message, PermissionFlagsBits.ModerateMembers)) return;
-    try { await target.timeout(10 * 60_000, 'Automatic timeout after exactly 3 active warnings'); }
-    catch (error) { console.error('[prefix-command] Automatic warning timeout failed:', error); await message.reply('Warning saved, but the automatic timeout failed.'); }
+
+  let action = 'Warn';
+  let dmReason = reason;
+  if (count === 3 && await hasBotPermission(message, PermissionFlagsBits.ModerateMembers)) {
+    try {
+      await target.timeout(10 * 60_000, 'Automatic timeout after exactly 3 active warnings');
+      action += ' (automatic timeout 10m)';
+      dmReason = `${reason} (automatic timeout 10m after exactly 3 active warnings)`;
+    } catch (error) {
+      console.error('[prefix-command] Automatic warning timeout failed:', error);
+    }
   }
+  const dmSent = await notifyModeratedUser(target.user, `Warn${action.includes('automatic') ? ' and automatic timeout 10m' : ''}`, dmReason);
+  await replyWithModerationEmbed(message, {
+    member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action,
+    reason, dmSent,
+  });
 }
 
 function timeoutMinutes(value: string | undefined): number | null {
@@ -56,6 +69,12 @@ function timeoutMinutes(value: string | undefined): number | null {
   return Number.isSafeInteger(minutes) && minutes >= 1 && minutes <= MAX_TIMEOUT_MINUTES ? minutes : null;
 }
 
+function formatDuration(minutes: number): string {
+  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
+  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}
+
 async function runTimeout(message: Message, args: string[], remove = false): Promise<void> {
   const target = await getTarget(message, args, remove ? '.untimeout @user' : '.timeout @user 10m [reason]');
   if (!target) return;
@@ -65,15 +84,22 @@ async function runTimeout(message: Message, args: string[], remove = false): Pro
   if (!await getManageablePrefixMember(message, target)) return;
   if (!await hasBotPermission(message, PermissionFlagsBits.ModerateMembers)) return;
   if (remove) {
-    try { await target.timeout(null, `Timeout removed by ${message.author.tag}`); await message.reply(`Removed the timeout for ${target}.`); }
-    catch (error) { console.error('[prefix-command] Untimeout failed:', error); await message.reply('Discord could not remove this timeout.'); }
+    try {
+      await target.timeout(null, `Timeout removed by ${message.author.tag}`);
+      const dmSent = await notifyModeratedUser(target.user, 'Untimeout');
+      await replyWithModerationEmbed(message, { member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action: 'Untimeout', dmSent });
+    } catch (error) { console.error('[prefix-command] Untimeout failed:', error); await message.reply('Discord could not remove this timeout.'); }
     return;
   }
   const minutes = timeoutMinutes(args[1]);
   if (!minutes) { await message.reply('Usage: .timeout @user <duration, e.g. 10m, 2h, 1d> [reason] (maximum 28 days).'); return; }
   const reason = reasonFrom(args, 2);
-  try { await target.timeout(minutes * 60_000, reason); await message.reply(`Timed out ${target} for ${minutes} minute(s). Reason: ${reason}`); }
-  catch (error) { console.error('[prefix-command] Timeout failed:', error); await message.reply('Discord could not timeout this member. Check the bot’s permissions and role hierarchy.'); }
+  try {
+    await target.timeout(minutes * 60_000, reason);
+    const action = `Timeout ${formatDuration(minutes)}`;
+    const dmSent = await notifyModeratedUser(target.user, action, reason);
+    await replyWithModerationEmbed(message, { member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action, reason, dmSent });
+  } catch (error) { console.error('[prefix-command] Timeout failed:', error); await message.reply('Discord could not timeout this member. Check the bot’s permissions and role hierarchy.'); }
 }
 
 async function runOwnerModeration(message: Message, args: string[], action: 'kick' | 'ban'): Promise<void> {
@@ -88,7 +114,9 @@ async function runOwnerModeration(message: Message, args: string[], action: 'kic
   try {
     if (action === 'kick') await target.kick(reason);
     else await target.ban({ reason });
-    await message.reply(`${action === 'kick' ? 'Kicked' : 'Banned'} ${target}. Reason: ${reason}`);
+    const label = action === 'kick' ? 'Kick' : 'Ban';
+    const dmSent = await notifyModeratedUser(target.user, label, reason);
+    await replyWithModerationEmbed(message, { member: `<@${target.id}>`, moderator: `<@${message.author.id}>`, action: label, reason, dmSent });
   } catch (error) { console.error(`[prefix-command] ${action} failed:`, error); await message.reply(`Discord could not ${action} this member. Check bot permissions and role hierarchy.`); }
 }
 
