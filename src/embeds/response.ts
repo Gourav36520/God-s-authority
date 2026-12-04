@@ -28,6 +28,7 @@ const webhookClients = new Map<string, WebhookClient>();
 const webhookSetup = new Map<string, Promise<WebhookClient | undefined>>();
 const brandedMessages = new WeakSet<Message>();
 const brandedInteractions = new WeakSet<ChatInputCommandInteraction>();
+const brandedChannels = new WeakSet<object>();
 
 function responseKind(text: string): { emoji: string; kind: 'success' | 'failure' | 'warning' | 'information' } {
   const value = text.toLowerCase();
@@ -120,7 +121,7 @@ function webhookKey(guildId: string, channelId: string): string {
 async function setupWebhook(channel: GuildTextBasedChannel): Promise<WebhookClient | undefined> {
   const guild = channel.guild;
   const botMember = guild.members.me ?? await guild.members.fetchMe().catch(() => null);
-  if (!botMember?.permissions.has(PermissionFlagsBits.ManageWebhooks)) return undefined;
+  if (!botMember?.permissionsIn(channel).has(PermissionFlagsBits.ManageWebhooks)) return undefined;
 
   const key = webhookKey(guild.id, channel.id);
   const storedData = await loadBotData();
@@ -142,7 +143,8 @@ async function setupWebhook(channel: GuildTextBasedChannel): Promise<WebhookClie
     return undefined;
   }
 
-  let webhook = available.find((candidate) => candidate.name === WEBHOOK_NAME && candidate.channelId === channel.id);
+  const existing = available.find((candidate) => candidate.name === WEBHOOK_NAME && candidate.channelId === channel.id);
+  let webhook = existing;
   if (!webhook) {
     const avatar = await getLogoBuffer();
     try {
@@ -165,6 +167,7 @@ async function setupWebhook(channel: GuildTextBasedChannel): Promise<WebhookClie
     }
   }
 
+  // Do not create a duplicate if an existing webhook's token is unavailable to this bot.
   if (!webhook.token) return undefined;
   const credential: StoredWebhook = { id: webhook.id, token: webhook.token };
   await updateBotData((data) => {
@@ -194,6 +197,38 @@ async function getWebhook(channel: GuildTextBasedChannel): Promise<WebhookClient
   }
 }
 
+function webhookPayload(
+  embeds: EmbedBuilder[],
+  options: { allowedMentions?: MessageCreateOptions['allowedMentions']; files?: MessageCreateOptions['files'] },
+) {
+  return {
+    username: WEBHOOK_NAME,
+    ...(LOGO_URL ? { avatarURL: LOGO_URL } : {}),
+    embeds,
+    ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
+    ...(options.files ? { files: options.files } : {}),
+  };
+}
+
+async function sendPublicResponse(
+  channel: GuildTextBasedChannel,
+  embeds: EmbedBuilder[],
+  options: { allowedMentions?: MessageCreateOptions['allowedMentions']; files?: MessageCreateOptions['files'] },
+  fallback: () => Promise<Message>,
+): Promise<Message> {
+  const webhook = await getWebhook(channel);
+  if (!webhook) return fallback();
+  try {
+    const sent = await webhook.send(webhookPayload(embeds, options));
+    scheduleMessageDeletion(sent);
+    return sent;
+  } catch {
+    // Never retry an ambiguous webhook failure through another transport: Discord may already have accepted it.
+    console.warn('[responses] Webhook delivery failed; response was not retried to avoid duplicates.');
+    throw new Error('Branded webhook delivery failed.');
+  }
+}
+
 export async function sendBrandedDirectMessage(user: User, content: string): Promise<Message> {
   const [embed] = brandEmbeds(content);
   const sent = await user.send({ embeds: [embed!] });
@@ -205,6 +240,7 @@ export function installMessageResponseBranding(message: Message): void {
   if (brandedMessages.has(message) || message.author.bot || !message.guild) return;
   brandedMessages.add(message);
   const originalReply = message.reply.bind(message);
+  const channel = message.channel;
 
   Object.defineProperty(message, 'reply', {
     configurable: true,
@@ -212,39 +248,38 @@ export function installMessageResponseBranding(message: Message): void {
       const options: MessageReplyOptions = typeof input === 'string' ? { content: input } : input;
       const embeds = brandEmbeds(options.content, options.embeds);
       const persistent = hasPersistentComponents(options);
-      const channel = message.channel;
 
       if (!persistent && 'createWebhook' in channel && typeof channel.createWebhook === 'function') {
-        const webhook = await getWebhook(channel as GuildTextBasedChannel);
-        if (webhook) {
-          const payload: MessageCreateOptions = {
-            username: WEBHOOK_NAME,
-            ...(LOGO_URL ? { avatarURL: LOGO_URL } : {}),
-            embeds,
-            ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
-          };
-          try {
-            const sent = await webhook.send(payload);
-            scheduleMessageDeletion(sent);
-            return sent;
-          } catch {
-            // Do not retry via the bot account: a network timeout could mean Discord accepted the webhook message.
-            console.warn('[responses] Webhook delivery failed; response was not retried to avoid duplicates.');
-            throw new Error('Branded webhook delivery failed.');
-          }
-        }
+        return sendPublicResponse(channel as GuildTextBasedChannel, embeds, options, () => originalReply({ ...options, content: undefined, embeds }));
       }
 
-      // Permission/channel limitations safely fall back to the bot identity. Never delete the user's command.
-      const sent = await originalReply({
-        embeds,
-        ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
-        ...(persistent ? { components: options.components } : {}),
-      });
+      // Preserve all reply options and components for persistent interactive panels.
+      const sent = await originalReply({ ...options, content: undefined, embeds });
       if (!persistent) scheduleMessageDeletion(sent);
       return sent;
     },
   });
+
+  // Prefix commands may call channel.send() directly rather than message.reply().
+  // Intercept it for this command channel so public responses share branding and cleanup.
+  if (!brandedChannels.has(channel)) {
+    brandedChannels.add(channel);
+    const originalSend = channel.send.bind(channel);
+    Object.defineProperty(channel, 'send', {
+      configurable: true,
+      value: async (input: string | MessageCreateOptions): Promise<Message> => {
+        const options: MessageCreateOptions = typeof input === 'string' ? { content: input } : input;
+        const embeds = brandEmbeds(options.content, options.embeds);
+        const persistent = hasPersistentComponents(options);
+        if (!persistent && 'createWebhook' in channel && typeof channel.createWebhook === 'function') {
+          return sendPublicResponse(channel as GuildTextBasedChannel, embeds, options, () => originalSend({ ...options, content: undefined, embeds }));
+        }
+        const sent = await originalSend({ ...options, content: undefined, embeds });
+        if (!persistent) scheduleMessageDeletion(sent);
+        return sent;
+      },
+    });
+  }
 }
 
 function brandedInteractionOptions(input: string | InteractionReplyOptions): InteractionReplyOptions {
