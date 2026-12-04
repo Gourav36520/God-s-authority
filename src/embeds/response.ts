@@ -97,6 +97,15 @@ function scheduleMessageDeletion(message: Message): void {
   timer.unref?.();
 }
 
+function scheduleWebhookMessageDeletion(webhook: WebhookClient, messageId: string): void {
+  const timer = setTimeout(() => {
+    void webhook.deleteMessage(messageId).catch(() => {
+      console.warn('[responses] Could not delete a temporary webhook response.');
+    });
+  }, DELETE_AFTER_MS);
+  timer.unref?.();
+}
+
 function scheduleInteractionDeletion(interaction: ChatInputCommandInteraction): void {
   const timer = setTimeout(() => {
     void interaction.deleteReply().catch(() => {
@@ -143,7 +152,9 @@ async function setupWebhook(channel: GuildTextBasedChannel): Promise<WebhookClie
     return undefined;
   }
 
-  const existing = available.find((candidate) => candidate.name === WEBHOOK_NAME && candidate.channelId === channel.id);
+  // Prefer the previously stored webhook ID; only then fall back to a named channel webhook.
+  const existing = available.find((candidate) => candidate.id === stored?.id)
+    ?? available.find((candidate) => candidate.name === WEBHOOK_NAME && candidate.channelId === channel.id);
   let webhook = existing;
   if (!webhook) {
     const avatar = await getLogoBuffer();
@@ -180,8 +191,9 @@ async function setupWebhook(channel: GuildTextBasedChannel): Promise<WebhookClie
   return client;
 }
 
-async function getWebhook(channel: GuildTextBasedChannel): Promise<WebhookClient | undefined> {
+async function getWebhook(channel: GuildTextBasedChannel, forceRefresh = false): Promise<WebhookClient | undefined> {
   const key = webhookKey(channel.guild.id, channel.id);
+  if (forceRefresh) webhookClients.delete(key);
   const cached = webhookClients.get(key);
   if (cached) return cached;
 
@@ -195,6 +207,28 @@ async function getWebhook(channel: GuildTextBasedChannel): Promise<WebhookClient
   } finally {
     webhookSetup.delete(key);
   }
+}
+
+async function invalidateStoredWebhook(channel: GuildTextBasedChannel): Promise<void> {
+  const key = webhookKey(channel.guild.id, channel.id);
+  webhookClients.delete(key);
+  webhookSetup.delete(key);
+  await updateBotData((data) => {
+    const guildWebhooks = data.webhooks?.[channel.guild.id];
+    if (!guildWebhooks) return;
+    delete guildWebhooks[channel.id];
+    if (Object.keys(guildWebhooks).length === 0) delete data.webhooks![channel.guild.id];
+    if (Object.keys(data.webhooks ?? {}).length === 0) delete data.webhooks;
+  });
+}
+
+function isDefinitiveInvalidWebhook(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const code = 'code' in error ? error.code : undefined;
+  const status = 'status' in error ? error.status : undefined;
+  // Discord's Unknown Webhook (10015) and Invalid Webhook Token (50027) are
+  // rejected before delivery, so refreshing and retrying cannot duplicate a message.
+  return code === 10015 || code === 50027 || status === 401;
 }
 
 function webhookPayload(
@@ -216,16 +250,32 @@ async function sendPublicResponse(
   options: { allowedMentions?: MessageCreateOptions['allowedMentions']; files?: MessageCreateOptions['files'] },
   fallback: () => Promise<Message>,
 ): Promise<Message> {
-  const webhook = await getWebhook(channel);
+  let webhook = await getWebhook(channel);
   if (!webhook) return fallback();
+
   try {
     const sent = await webhook.send(webhookPayload(embeds, options));
-    scheduleMessageDeletion(sent);
+    scheduleWebhookMessageDeletion(webhook, sent.id);
     return sent;
-  } catch {
+  } catch (error) {
+    if (isDefinitiveInvalidWebhook(error)) {
+      await invalidateStoredWebhook(channel);
+      webhook = await getWebhook(channel, true);
+      if (!webhook) return fallback();
+      try {
+        // Retry only after Discord explicitly rejected the old credential before sending.
+        const sent = await webhook.send(webhookPayload(embeds, options));
+        scheduleWebhookMessageDeletion(webhook, sent.id);
+        return sent;
+      } catch (refreshError) {
+        console.warn('[responses] Refreshed webhook delivery failed; response was not retried to avoid duplicates.');
+        throw new Error('Branded webhook delivery failed.', { cause: refreshError });
+      }
+    }
+
     // Never retry an ambiguous webhook failure through another transport: Discord may already have accepted it.
     console.warn('[responses] Webhook delivery failed; response was not retried to avoid duplicates.');
-    throw new Error('Branded webhook delivery failed.');
+    throw new Error('Branded webhook delivery failed.', { cause: error });
   }
 }
 
