@@ -8,20 +8,23 @@ export interface ModerationConfirmation {
   dmSent: boolean;
 }
 
+const DIVIDER = '<a:divider:1578351795066114059>';
+const FOOTER = 'Developed by: @gourav.s.';
+const ACCENT = 0xd4af37;
+
 export function createModerationEmbed(details: ModerationConfirmation): EmbedBuilder {
   return new EmbedBuilder()
-    .setColor(0x5865f2)
-    .setTitle('GOD')
-    .setDescription('━━━━━━━━━━━━━━━━━━━━')
+    .setColor(ACCENT)
+    .setTitle(`GOD'S AUTHORITY • ${details.action}`)
+    .setDescription(DIVIDER)
     .addFields(
       { name: 'Member', value: details.member, inline: true },
       { name: 'Moderator', value: details.moderator, inline: true },
       { name: 'Action', value: details.action, inline: false },
       { name: 'Reason', value: details.reason?.trim() || 'Not provided', inline: false },
       { name: 'DM User', value: details.dmSent ? 'Yes' : 'No', inline: true },
-      { name: '━━━━━━━━━━━━━━━━━━━━', value: '━━━━━━━━━━━━━━━━━━━━', inline: false },
     )
-    .setFooter({ text: 'Developed by: @gourav.s.' });
+    .setFooter({ text: FOOTER });
 }
 
 /** Attempt the user notification only after the moderation action has succeeded. */
@@ -38,24 +41,14 @@ export async function replyWithModerationEmbed(
   message: Message,
   details: ModerationConfirmation,
 ): Promise<void> {
-  const confirmation = await message.reply({ embeds: [createModerationEmbed(details)] });
-  const timer = setTimeout(() => {
-    void confirmation.delete().catch((error: unknown) => {
-      console.warn('[moderation] Could not delete confirmation embed:', error);
-    });
-  }, 5_000);
-  timer.unref?.();
+  // The shared response layer brands and schedules deletion of this temporary message.
+  await message.reply({ embeds: [createModerationEmbed(details)] });
 }
 
 export async function respondWithModerationEmbed(
   interaction: ChatInputCommandInteraction,
   details: ModerationConfirmation,
 ): Promise<void> {
+  // Keep the Discord interaction response path; the shared layer handles branding and cleanup.
   await interaction.reply({ embeds: [createModerationEmbed(details)] });
-  const timer = setTimeout(() => {
-    void interaction.deleteReply().catch((error: unknown) => {
-      console.warn('[moderation] Could not delete confirmation embed:', error);
-    });
-  }, 5_000);
-  timer.unref?.();
 }

@@ -1,6 +1,7 @@
 import type { Message } from 'discord.js';
 import { loadBotData } from '../storage/jsonStore.js';
 import type { PrefixCommand } from '../commands/prefix/types.js';
+import { installMessageResponseBranding } from '../embeds/response.js';
 
 const DEFAULT_PREFIX = '.';
 
@@ -9,6 +10,7 @@ export async function handlePrefixMessage(
   commands: readonly PrefixCommand[],
 ): Promise<void> {
   if (message.author.bot || !message.guild) return;
+  installMessageResponseBranding(message);
 
   const data = await loadBotData();
   const prefix = data.guildConfigurations?.[message.guild.id]?.prefix ?? DEFAULT_PREFIX;

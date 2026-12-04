@@ -1,11 +1,13 @@
 import type { Interaction } from 'discord.js';
 import type { SlashCommand } from '../commands/slash/types.js';
+import { installInteractionResponseBranding } from '../embeds/response.js';
 
 export async function handleInteraction(
   interaction: Interaction,
   commands: readonly SlashCommand[],
 ): Promise<void> {
   if (!interaction.isChatInputCommand()) return;
+  installInteractionResponseBranding(interaction);
 
   const command = commands.find(({ data }) => data.name === interaction.commandName);
   if (!command) {
