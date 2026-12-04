@@ -1,8 +1,8 @@
 import { PermissionFlagsBits } from 'discord.js';
 import type { Message } from 'discord.js';
 import type { PrefixCommand } from './types.js';
+import { hasCommandPermission } from '../../permissions/permissionService.js';
 import { loadBotData, updateBotData } from '../../storage/jsonStore.js';
-import { canUsePrefixPermission } from './shared.js';
 import { notifyModeratedUser, replyWithModerationEmbed } from '../shared/moderationConfirmation.js';
 
 export const staffCommand: PrefixCommand = {
@@ -12,14 +12,15 @@ export const staffCommand: PrefixCommand = {
     const actor = message.member;
     if (!guild || !actor) return;
 
-    const member = message.mentions.members?.first();
-    if (args.length !== 1 || !member) {
-      await message.reply('Usage: .staff @user');
+    // Appointment access is independent of the Staff authority role being assigned.
+    if (!await hasCommandPermission(guild, actor, 'staff', { individualRoleOnly: true })) {
+      await message.reply('Only the server owner or a role configured for Staff appointments can use this command.');
       return;
     }
 
-    if (!await canUsePrefixPermission(message, 'staff', undefined, true)) {
-      await message.reply('You do not have permission to appoint staff.');
+    const member = message.mentions.members?.first();
+    if (args.length !== 1 || !member) {
+      await message.reply('Usage: .staff @user');
       return;
     }
 
@@ -47,7 +48,8 @@ export const staffCommand: PrefixCommand = {
       if (fetchedMember.id === guild.ownerId
         || botMember.roles.highest.comparePositionTo(fetchedMember.roles.highest) <= 0
         || botMember.roles.highest.comparePositionTo(staffRole) <= 0
-        || staffRole.managed) {
+        || staffRole.managed
+        || !staffRole.editable) {
         await message.reply('The Staff role or target member is not manageable because of server role hierarchy.');
         return;
       }
@@ -56,7 +58,7 @@ export const staffCommand: PrefixCommand = {
         return;
       }
 
-      await fetchedMember.roles.add(staffRole);
+      await fetchedMember.roles.add(staffRole, `Appointed by ${message.author.tag}`);
       await updateBotData((botData) => {
         botData.staffAppointments ??= {};
         const guildAppointments = (botData.staffAppointments[guild.id] ??= {});

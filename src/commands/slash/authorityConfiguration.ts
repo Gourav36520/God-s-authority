@@ -129,9 +129,9 @@ function createRoleConfigurationCommand(
     async execute(interaction) {
       const selectedSubcommand = interaction.options.getSubcommand();
       let action = actions.find(({ subcommand }) => subcommand === selectedSubcommand);
-      // /staff remove clears Staff authority without a role, or removes only the
+      // /staff-permissions remove clears Staff authority without a role, or removes only the
       // selected command-access role when a role is supplied.
-      if (commandName === 'staff' && selectedSubcommand === 'remove') {
+      if (commandName === 'staff-permissions' && selectedSubcommand === 'remove') {
         action = actions.find((candidate) => candidate.kind === 'permission' && candidate.optionalRole);
       }
       if (!action) {
@@ -165,7 +165,7 @@ export const authorityConfigurationCommands: SlashCommand[] = [
   authorityCommand('manager', 'Configure the Manager authority role', 'manager'),
   authorityCommand('admin', 'Configure the Admin authority role', 'admin'),
   authorityCommand('mod', 'Configure the Mod authority role', 'mod'),
-  createRoleConfigurationCommand('staff', 'Configure the Staff role and /staff command access', [
+  createRoleConfigurationCommand('staff-permissions', 'Configure the Staff role and /staff command access', [
     { kind: 'authority', roleName: 'staff', subcommand: 'set', description: 'Set the Staff role', set: true },
     {
       kind: 'permission',
