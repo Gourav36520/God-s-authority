@@ -5,8 +5,10 @@ A lightweight, modular Discord bot foundation built with TypeScript and discord.
 ## Setup
 
 1. Install dependencies with `npm install`.
-2. Copy `.env.example` to `.env` and set `DISCORD_TOKEN` and `DISCORD_CLIENT_ID`.
-3. Enable the Discord Message Content Intent for dot-prefix messages, and invite the bot with the `applications.commands` scope.
+2. Copy `.env.example` to `.env` and set `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, and `GOD_AUTHORITY_LOGO_URL` to the official black-and-gold logo URL.
+3. Enable the Discord Message Content Intent for dot-prefix messages, and invite the bot with the `applications.commands` scope. Grant the bot **Manage Webhooks** so branded prefix-command responses can automatically find or create the dedicated `GOD'S AUTHORITY` webhook in each response channel. Without this permission, responses safely fall back to the bot account.
+
+The bot automatically reuses the dedicated webhook for each response channel and stores its credential in `.data/bot-data.json`, which is gitignored. Never share that file. Temporary bot messages and moderation DMs are deleted after 5 seconds. User command messages and responses with interactive components are not automatically deleted.
 
 ## Run and register commands
 

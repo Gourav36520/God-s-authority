@@ -1,8 +1,10 @@
 import {
   EmbedBuilder,
+  PermissionFlagsBits,
   WebhookClient,
   type APIEmbed,
   type ChatInputCommandInteraction,
+  type GuildTextBasedChannel,
   type InteractionReplyOptions,
   type Message,
   type MessageCreateOptions,
@@ -10,31 +12,22 @@ import {
   type User,
 } from 'discord.js';
 import { config } from '../config.js';
+import { loadBotData, updateBotData } from '../storage/jsonStore.js';
 
 const BRAND = "GOD'S AUTHORITY";
 const ACCENT = 0xd4af37;
 const DIVIDER = '<a:divider:1578351795066114059>';
 const LOGO_URL = config.logoUrl;
-const DELETE_AFTER_MS = 10 * 60 * 1000;
+const DELETE_AFTER_MS = 5_000;
 const FOOTER = 'Developed by: @gourav.s.';
+const WEBHOOK_NAME = BRAND;
 
-let webhookClient: WebhookClient | undefined;
-let webhookChecked = false;
+type StoredWebhook = { id: string; token: string };
+let logoBufferPromise: Promise<Buffer | undefined> | undefined;
+const webhookClients = new Map<string, WebhookClient>();
+const webhookSetup = new Map<string, Promise<WebhookClient | undefined>>();
 const brandedMessages = new WeakSet<Message>();
 const brandedInteractions = new WeakSet<ChatInputCommandInteraction>();
-
-function getWebhook(): WebhookClient | undefined {
-  if (webhookChecked) return webhookClient;
-  webhookChecked = true;
-  if (!config.webhookUrl) return undefined;
-  try {
-    webhookClient = new WebhookClient({ url: config.webhookUrl });
-  } catch {
-    // Never log a webhook URL or token. A normal branded bot message is the safe fallback.
-    console.warn('[embeds] Webhook configuration is invalid; using the bot account.');
-  }
-  return webhookClient;
-}
 
 function responseKind(text: string): { emoji: string; kind: 'success' | 'failure' | 'warning' | 'information' } {
   const value = text.toLowerCase();
@@ -65,7 +58,10 @@ function brandEmbeds(content?: string, embeds: readonly (APIEmbed | EmbedBuilder
   if (embeds.length > 0) {
     return embeds.map((source) => {
       const data = source instanceof EmbedBuilder ? source.toJSON() : source;
-      const embed = new EmbedBuilder(data).setColor(ACCENT).setAuthor({ name: BRAND, ...(LOGO_URL ? { iconURL: LOGO_URL } : {}) }).setFooter({ text: FOOTER });
+      const embed = new EmbedBuilder(data)
+        .setColor(ACCENT)
+        .setAuthor({ name: BRAND, ...(LOGO_URL ? { iconURL: LOGO_URL } : {}) })
+        .setFooter({ text: FOOTER });
       const description = normalizedDescription(data.description ?? content ?? '');
       if (description) {
         const existingIndicator = responseIndicator(description);
@@ -94,7 +90,7 @@ function hasPersistentComponents(options: { components?: readonly unknown[] }): 
 function scheduleMessageDeletion(message: Message): void {
   const timer = setTimeout(() => {
     void message.delete().catch(() => {
-      console.warn('[embeds] Could not delete a temporary response.');
+      console.warn('[responses] Could not delete a temporary response.');
     });
   }, DELETE_AFTER_MS);
   timer.unref?.();
@@ -103,10 +99,99 @@ function scheduleMessageDeletion(message: Message): void {
 function scheduleInteractionDeletion(interaction: ChatInputCommandInteraction): void {
   const timer = setTimeout(() => {
     void interaction.deleteReply().catch(() => {
-      console.warn('[embeds] Could not delete a temporary interaction response.');
+      console.warn('[responses] Could not delete a temporary interaction response.');
     });
   }, DELETE_AFTER_MS);
   timer.unref?.();
+}
+
+async function getLogoBuffer(): Promise<Buffer | undefined> {
+  if (!LOGO_URL) return undefined;
+  logoBufferPromise ??= fetch(LOGO_URL)
+    .then(async (response) => response.ok ? Buffer.from(await response.arrayBuffer()) : undefined)
+    .catch(() => undefined);
+  return logoBufferPromise;
+}
+
+function webhookKey(guildId: string, channelId: string): string {
+  return `${guildId}:${channelId}`;
+}
+
+async function setupWebhook(channel: GuildTextBasedChannel): Promise<WebhookClient | undefined> {
+  const guild = channel.guild;
+  const botMember = guild.members.me ?? await guild.members.fetchMe().catch(() => null);
+  if (!botMember?.permissions.has(PermissionFlagsBits.ManageWebhooks)) return undefined;
+
+  const key = webhookKey(guild.id, channel.id);
+  const storedData = await loadBotData();
+  const stored = storedData.webhooks?.[guild.id]?.[channel.id];
+  if (stored) {
+    try {
+      const client = new WebhookClient({ id: stored.id, token: stored.token });
+      webhookClients.set(key, client);
+      return client;
+    } catch {
+      // A stale local credential is refreshed from Discord below; never log webhook secrets.
+    }
+  }
+
+  let available;
+  try {
+    available = await guild.fetchWebhooks();
+  } catch {
+    return undefined;
+  }
+
+  let webhook = available.find((candidate) => candidate.name === WEBHOOK_NAME && candidate.channelId === channel.id);
+  if (!webhook) {
+    const avatar = await getLogoBuffer();
+    try {
+      webhook = await channel.createWebhook({
+        name: WEBHOOK_NAME,
+        ...(avatar ? { avatar } : {}),
+        reason: 'Create the shared GOD\'S AUTHORITY response webhook',
+      });
+    } catch {
+      return undefined;
+    }
+  } else {
+    const avatar = await getLogoBuffer();
+    if (avatar && webhook.token) {
+      try {
+        webhook = await webhook.edit({ name: WEBHOOK_NAME, avatar });
+      } catch {
+        // Message delivery still applies the configured logo as the webhook avatar.
+      }
+    }
+  }
+
+  if (!webhook.token) return undefined;
+  const credential: StoredWebhook = { id: webhook.id, token: webhook.token };
+  await updateBotData((data) => {
+    data.webhooks ??= {};
+    (data.webhooks[guild.id] ??= {})[channel.id] = credential;
+  });
+
+  const client = new WebhookClient({ id: credential.id, token: credential.token });
+  webhookClients.set(key, client);
+  return client;
+}
+
+async function getWebhook(channel: GuildTextBasedChannel): Promise<WebhookClient | undefined> {
+  const key = webhookKey(channel.guild.id, channel.id);
+  const cached = webhookClients.get(key);
+  if (cached) return cached;
+
+  let setup = webhookSetup.get(key);
+  if (!setup) {
+    setup = setupWebhook(channel).catch(() => undefined);
+    webhookSetup.set(key, setup);
+  }
+  try {
+    return await setup;
+  } finally {
+    webhookSetup.delete(key);
+  }
 }
 
 export async function sendBrandedDirectMessage(user: User, content: string): Promise<Message> {
@@ -127,27 +212,35 @@ export function installMessageResponseBranding(message: Message): void {
       const options: MessageReplyOptions = typeof input === 'string' ? { content: input } : input;
       const embeds = brandEmbeds(options.content, options.embeds);
       const persistent = hasPersistentComponents(options);
-      if (!persistent) {
-        const webhook = getWebhook();
+      const channel = message.channel;
+
+      if (!persistent && 'createWebhook' in channel && typeof channel.createWebhook === 'function') {
+        const webhook = await getWebhook(channel as GuildTextBasedChannel);
         if (webhook) {
+          const payload: MessageCreateOptions = {
+            username: WEBHOOK_NAME,
+            ...(LOGO_URL ? { avatarURL: LOGO_URL } : {}),
+            embeds,
+            ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
+          };
           try {
-            const payload: MessageCreateOptions = {
-              username: BRAND,
-              ...(config.logoUrl ? { avatarURL: config.logoUrl } : {}),
-              embeds,
-              ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
-            };
             const sent = await webhook.send(payload);
             scheduleMessageDeletion(sent);
             return sent;
           } catch {
-            // Avoid logging errors that might contain the configured webhook URL.
-            console.warn('[embeds] Webhook delivery failed; using the bot account.');
+            // Do not retry via the bot account: a network timeout could mean Discord accepted the webhook message.
+            console.warn('[responses] Webhook delivery failed; response was not retried to avoid duplicates.');
+            throw new Error('Branded webhook delivery failed.');
           }
         }
       }
 
-      const sent = await originalReply({ embeds, ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}), ...(persistent ? { components: options.components } : {}) });
+      // Permission/channel limitations safely fall back to the bot identity. Never delete the user's command.
+      const sent = await originalReply({
+        embeds,
+        ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
+        ...(persistent ? { components: options.components } : {}),
+      });
       if (!persistent) scheduleMessageDeletion(sent);
       return sent;
     },
@@ -185,6 +278,17 @@ export function installInteractionResponseBranding(interaction: ChatInputCommand
       const options = brandedInteractionOptions(input);
       const sent = await originalFollowUp(options);
       if (!hasPersistentComponents(options)) scheduleMessageDeletion(sent);
+      return sent;
+    },
+  });
+
+  const originalEditReply = interaction.editReply.bind(interaction);
+  Object.defineProperty(interaction, 'editReply', {
+    configurable: true,
+    value: async (input: string | InteractionReplyOptions): Promise<Message> => {
+      const options = brandedInteractionOptions(input);
+      const sent = await originalEditReply(options);
+      if (!hasPersistentComponents(options)) scheduleInteractionDeletion(interaction);
       return sent;
     },
   });

@@ -28,6 +28,11 @@ export interface GuildRoleConfiguration {
   prefix?: string;
 }
 
+export interface StoredWebhookCredential {
+  id: string;
+  token: string;
+}
+
 export interface BotData {
   staffRecords?: Record<string, unknown>;
   /** Historical staff appointments partitioned by guild ID and user ID. */
@@ -37,6 +42,8 @@ export interface BotData {
   roleConfigurations?: Record<string, string[]>;
   /** All role configuration is isolated by Discord guild ID. */
   guildConfigurations?: Record<string, GuildRoleConfiguration>;
+  /** Webhook credentials are private runtime data stored only in ignored .data files. */
+  webhooks?: Record<string, Record<string, StoredWebhookCredential>>;
 }
 
 const dataFile = new URL('../../.data/bot-data.json', import.meta.url);
