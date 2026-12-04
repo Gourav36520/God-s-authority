@@ -151,10 +151,11 @@ export function installInteractionResponseBranding(interaction: ChatInputCommand
   const originalReply = interaction.reply.bind(interaction);
   Object.defineProperty(interaction, 'reply', {
     configurable: true,
-    value: async (input: string | InteractionReplyOptions): Promise<void> => {
+    value: async (input: string | InteractionReplyOptions): Promise<Awaited<ReturnType<ChatInputCommandInteraction['reply']>>> => {
       const options = brandedInteractionOptions(input);
-      await originalReply(options);
+      const response = await originalReply(options);
       if (!hasPersistentComponents(options)) scheduleInteractionDeletion(interaction);
+      return response;
     },
   });
 
