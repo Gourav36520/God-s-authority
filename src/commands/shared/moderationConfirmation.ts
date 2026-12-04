@@ -1,4 +1,5 @@
 import { EmbedBuilder, type ChatInputCommandInteraction, type Message, type User } from 'discord.js';
+import { sendBrandedDirectMessage } from '../../embeds/response.js';
 
 export interface ModerationConfirmation {
   member: string;
@@ -12,11 +13,18 @@ const DIVIDER = '<a:divider:1578351795066114059>';
 const FOOTER = 'Developed by: @gourav.s.';
 const ACCENT = 0xd4af37;
 
+function moderationStatusIndicator(action: string): string {
+  const normalizedAction = action.toLowerCase();
+  if (/\b(failed|failure|could not|cannot|error)\b/.test(normalizedAction)) return '☒';
+  if (/\b(warn|warning|caution)\b/.test(normalizedAction)) return '⚠️';
+  return '☑️';
+}
+
 export function createModerationEmbed(details: ModerationConfirmation): EmbedBuilder {
   return new EmbedBuilder()
     .setColor(ACCENT)
     .setTitle(`GOD'S AUTHORITY • ${details.action}`)
-    .setDescription(DIVIDER)
+    .setDescription(`${DIVIDER}\n${moderationStatusIndicator(details.action)}\n${DIVIDER}`)
     .addFields(
       { name: 'Member', value: details.member, inline: true },
       { name: 'Moderator', value: details.moderator, inline: true },
@@ -30,7 +38,10 @@ export function createModerationEmbed(details: ModerationConfirmation): EmbedBui
 /** Attempt the user notification only after the moderation action has succeeded. */
 export async function notifyModeratedUser(user: User, action: string, reason?: string): Promise<boolean> {
   try {
-    await user.send(`You have received a moderation action: ${action}. Reason: ${reason?.trim() || 'Not provided'}`);
+    await sendBrandedDirectMessage(
+      user,
+      `You have received a moderation action: ${action}. Reason: ${reason?.trim() || 'Not provided'}`,
+    );
     return true;
   } catch {
     return false;

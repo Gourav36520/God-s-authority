@@ -7,6 +7,7 @@ import {
   type Message,
   type MessageCreateOptions,
   type MessageReplyOptions,
+  type User,
 } from 'discord.js';
 import { config } from '../config.js';
 
@@ -48,7 +49,16 @@ function responseKind(text: string): { emoji: string; kind: 'success' | 'failure
 }
 
 function normalizedDescription(value: string): string {
-  return value.split('\n').filter((line) => !/^\s*[━─═—-]{3,}\s*$/.test(line)).join('\n').trim();
+  return value
+    .split('\n')
+    .filter((line) => !/^\s*[━─═—-]{3,}\s*$/.test(line))
+    .join('\n')
+    .replaceAll(DIVIDER, '')
+    .trim();
+}
+
+function responseIndicator(text: string): string | undefined {
+  return text.match(/☑️|☒|⚠️|▣/u)?.[0];
 }
 
 function brandEmbeds(content?: string, embeds: readonly (APIEmbed | EmbedBuilder)[] = []): EmbedBuilder[] {
@@ -58,8 +68,10 @@ function brandEmbeds(content?: string, embeds: readonly (APIEmbed | EmbedBuilder
       const embed = new EmbedBuilder(data).setColor(ACCENT).setAuthor({ name: BRAND, ...(LOGO_URL ? { iconURL: LOGO_URL } : {}) }).setFooter({ text: FOOTER });
       const description = normalizedDescription(data.description ?? content ?? '');
       if (description) {
-        const { emoji } = responseKind(description);
-        embed.setDescription(`${DIVIDER}\n${emoji} ${description}\n${DIVIDER}`);
+        const existingIndicator = responseIndicator(description);
+        const body = description.replace(/☑️|☒|⚠️|▣/gu, '').trim();
+        const emoji = existingIndicator ?? responseKind(body || description).emoji;
+        embed.setDescription(`${DIVIDER}\n${emoji}${body ? ` ${body}` : ''}\n${DIVIDER}`);
       }
       return embed;
     });
@@ -95,6 +107,13 @@ function scheduleInteractionDeletion(interaction: ChatInputCommandInteraction): 
     });
   }, DELETE_AFTER_MS);
   timer.unref?.();
+}
+
+export async function sendBrandedDirectMessage(user: User, content: string): Promise<Message> {
+  const [embed] = brandEmbeds(content);
+  const sent = await user.send({ embeds: [embed!] });
+  scheduleMessageDeletion(sent);
+  return sent;
 }
 
 export function installMessageResponseBranding(message: Message): void {
