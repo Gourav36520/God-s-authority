@@ -1,13 +1,12 @@
 import { Collection, type Message, type Snowflake } from 'discord.js';
 
 const BULK_DELETE_AGE = 14 * 24 * 60 * 60 * 1000;
-type MessageCollection = Collection<Snowflake, Message>;
 
 /** Delete up to count messages regardless of content, falling back to individual deletes when needed. */
-export async function purgeMessages(
+export async function purgeMessages<T extends Message>(
   count: number,
-  fetchBatch: (limit: number, before?: Snowflake) => Promise<MessageCollection>,
-  bulkDelete: (messages: MessageCollection, filterOld: boolean) => Promise<MessageCollection>,
+  fetchBatch: (limit: number, before?: Snowflake) => Promise<Collection<Snowflake, T>>,
+  bulkDelete: (messages: Collection<Snowflake, T>, filterOld: boolean) => Promise<Collection<Snowflake, T>>,
   excludedMessageId?: Snowflake,
 ): Promise<number> {
   let deletedCount = 0;
@@ -19,8 +18,8 @@ export async function purgeMessages(
     const eligible = batch.filter((message) => message.id !== excludedMessageId).first(count - deletedCount);
     if (eligible.length === 0) break;
     const cutoff = Date.now() - BULK_DELETE_AGE;
-    const recent = new Collection<Snowflake, Message>();
-    const old: Message[] = [];
+    const recent = new Collection<Snowflake, T>();
+    const old: T[] = [];
     for (const message of eligible) {
       if (message.createdTimestamp > cutoff) recent.set(message.id, message);
       else old.push(message);

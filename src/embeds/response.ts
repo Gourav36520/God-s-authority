@@ -4,10 +4,11 @@ import {
   type APIEmbed,
   type ChatInputCommandInteraction,
   type InteractionReplyOptions,
+  type JSONEncodable,
   type Message,
-  type MessageCreateOptions,
   type MessageReplyOptions,
   type User,
+  type WebhookMessageCreateOptions,
 } from 'discord.js';
 import { config } from '../config.js';
 
@@ -15,8 +16,10 @@ const BRAND = "GOD'S AUTHORITY";
 const ACCENT = 0xd4af37;
 const DIVIDER = '<a:divider:1578351795066114059>';
 const LOGO_URL = config.logoUrl;
-const DELETE_AFTER_MS = 10 * 60 * 1000;
+const DELETE_AFTER_MS = 5_000;
 const FOOTER = 'Developed by: @gourav.s.';
+
+type EmbedInput = APIEmbed | JSONEncodable<APIEmbed>;
 
 let webhookClient: WebhookClient | undefined;
 let webhookChecked = false;
@@ -39,7 +42,7 @@ function getWebhook(): WebhookClient | undefined {
 function responseKind(text: string): { emoji: string; kind: 'success' | 'failure' | 'warning' | 'information' } {
   const value = text.toLowerCase();
   if (/\b(warn|warning|caution|try again|review manually)\b/.test(value)) return { emoji: '⚠️', kind: 'warning' };
-  if (/\b(could not|cannot|can't|invalid|failed|failure|error|lacks|no permission|not manageable|not available|not configured|only the|you do not have|does not have|already has|not connected|must be)\b/.test(value)) {
+  if (/\b(could not|cannot|can't|invalid|failed|failure|error|lacks|no permission|not manageable|not available|not configured|only the|you do not have|does not have|already has|not connected|must )\b/.test(value)) {
     return { emoji: '☒', kind: 'failure' };
   }
   if (/\b(configured|added|removed|created|deleted|appointed|updated|moved|disconnected|locked|unlocked|set to|is now|has been)\b/.test(value)) {
@@ -61,10 +64,15 @@ function responseIndicator(text: string): string | undefined {
   return text.match(/☑️|☒|⚠️|▣/u)?.[0];
 }
 
-function brandEmbeds(content?: string, embeds: readonly (APIEmbed | EmbedBuilder)[] = []): EmbedBuilder[] {
+function embedData(source: EmbedInput): APIEmbed {
+  if ('toJSON' in source && typeof source.toJSON === 'function') return source.toJSON();
+  return source;
+}
+
+function brandEmbeds(content?: string, embeds: readonly EmbedInput[] = []): EmbedBuilder[] {
   if (embeds.length > 0) {
     return embeds.map((source) => {
-      const data = source instanceof EmbedBuilder ? source.toJSON() : source;
+      const data = embedData(source);
       const embed = new EmbedBuilder(data).setColor(ACCENT).setAuthor({ name: BRAND, ...(LOGO_URL ? { iconURL: LOGO_URL } : {}) }).setFooter({ text: FOOTER });
       const description = normalizedDescription(data.description ?? content ?? '');
       if (description) {
@@ -131,7 +139,7 @@ export function installMessageResponseBranding(message: Message): void {
         const webhook = getWebhook();
         if (webhook) {
           try {
-            const payload: MessageCreateOptions = {
+            const payload: WebhookMessageCreateOptions = {
               username: BRAND,
               ...(config.logoUrl ? { avatarURL: config.logoUrl } : {}),
               embeds,
