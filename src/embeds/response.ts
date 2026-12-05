@@ -8,7 +8,6 @@ import {
   type Message,
   type MessageReplyOptions,
   type User,
-  type WebhookMessageCreateOptions,
 } from 'discord.js';
 import { config } from '../config.js';
 
@@ -108,6 +107,15 @@ function scheduleMessageDeletion(message: Message): void {
   timer.unref?.();
 }
 
+function scheduleWebhookDeletion(webhook: WebhookClient, messageId: string): void {
+  const timer = setTimeout(() => {
+    void webhook.deleteMessage(messageId).catch(() => {
+      console.warn('[embeds] Could not delete a temporary response.');
+    });
+  }, DELETE_AFTER_MS);
+  timer.unref?.();
+}
+
 function scheduleInteractionDeletion(interaction: ChatInputCommandInteraction): void {
   const timer = setTimeout(() => {
     void interaction.deleteReply().catch(() => {
@@ -131,7 +139,7 @@ export function installMessageResponseBranding(message: Message): void {
 
   Object.defineProperty(message, 'reply', {
     configurable: true,
-    value: async (input: string | MessageReplyOptions): Promise<Message> => {
+    value: async (input: string | MessageReplyOptions) => {
       const options: MessageReplyOptions = typeof input === 'string' ? { content: input } : input;
       const embeds = brandEmbeds(options.content, options.embeds);
       const persistent = hasPersistentComponents(options);
@@ -139,14 +147,13 @@ export function installMessageResponseBranding(message: Message): void {
         const webhook = getWebhook();
         if (webhook) {
           try {
-            const payload: WebhookMessageCreateOptions = {
+            const sent = await webhook.send({
               username: BRAND,
               ...(config.logoUrl ? { avatarURL: config.logoUrl } : {}),
               embeds,
               ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
-            };
-            const sent = await webhook.send(payload);
-            scheduleMessageDeletion(sent);
+            });
+            scheduleWebhookDeletion(webhook, sent.id);
             return sent;
           } catch {
             // Avoid logging errors that might contain the configured webhook URL.
