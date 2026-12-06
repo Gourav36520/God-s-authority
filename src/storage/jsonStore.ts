@@ -62,7 +62,7 @@ export async function loadBotData(): Promise<BotData> {
 export async function saveBotData(data: BotData): Promise<void> {
   await mkdir(dirname(dataPath), { recursive: true });
   const temporaryPath = `${dataPath}.tmp`;
-  await writeFile(temporaryPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8', { mode: 0o600 });
+  await writeFile(temporaryPath, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   await chmod(temporaryPath, 0o600);
   await rename(temporaryPath, dataPath);
 }

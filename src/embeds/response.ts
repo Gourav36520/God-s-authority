@@ -41,7 +41,7 @@ function getWebhook(): WebhookClient | undefined {
 function responseKind(text: string): { emoji: string; kind: 'success' | 'failure' | 'warning' | 'information' } {
   const value = text.toLowerCase();
   if (/\b(warn|warning|caution|try again|review manually)\b/.test(value)) return { emoji: '⚠️', kind: 'warning' };
-  if (/\b(could not|cannot|can't|invalid|failed|failure|error|lacks|no permission|not manageable|not available|not configured|only the|you do not have|does not have|already has|not connected|must )\b/.test(value)) {
+  if (/\b(could not|cannot|can't|invalid|failed|failure|error|lacks|no permission|not manageable|not available|not configured|only the|you do not have|does not have|already has|not connected|must be|cannot use|not found|not valid)\b/.test(value)) {
     return { emoji: '☒', kind: 'failure' };
   }
   if (/\b(configured|added|removed|created|deleted|appointed|updated|moved|disconnected|locked|unlocked|set to|is now|has been)\b/.test(value)) {
@@ -64,8 +64,10 @@ function responseIndicator(text: string): string | undefined {
 }
 
 function embedData(source: EmbedInput): APIEmbed {
-  if ('toJSON' in source && typeof source.toJSON === 'function') return source.toJSON();
-  return source;
+  if ('toJSON' in source && typeof source.toJSON === 'function') {
+    return source.toJSON() as APIEmbed;
+  }
+  return source as APIEmbed;
 }
 
 function brandEmbeds(content?: string, embeds: readonly EmbedInput[] = []): EmbedBuilder[] {

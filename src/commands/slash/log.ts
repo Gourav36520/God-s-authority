@@ -1,4 +1,4 @@
-import { ChannelType, PermissionFlagsBits, SlashCommandBuilder, WebhookClient, type ChatInputCommandInteraction, type Guild, type GuildBasedChannel, type GuildMember, type PermissionOverwriteOptions, type TextChannel } from 'discord.js';
+import { ChannelType, PermissionFlagsBits, SlashCommandBuilder, WebhookClient, type ChatInputCommandInteraction, type Guild, type GuildMember, type OverwriteResolvable, type TextChannel } from 'discord.js';
 import { isServerOwner } from '../../permissions/permissionService.js';
 import { loadBotData, updateBotData } from '../../storage/jsonStore.js';
 import type { SlashCommand } from './types.js';
@@ -17,15 +17,16 @@ interface SetupResult {
   complete: boolean;
 }
 
-function privateOverwrites(guild: Guild, owner: GuildMember, bot: GuildMember): PermissionOverwriteOptions[] {
-  const denied = [PermissionFlagsBits.ViewChannel];
+function privateOverwrites(guild: Guild, owner: GuildMember, bot: GuildMember): OverwriteResolvable[] {
+  const viewHistory = PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory;
+  const botPermissions = viewHistory | PermissionFlagsBits.SendMessages | PermissionFlagsBits.EmbedLinks | PermissionFlagsBits.ManageWebhooks;
   return [
-    { id: guild.roles.everyone.id, deny: denied },
+    { id: guild.roles.everyone.id, deny: PermissionFlagsBits.ViewChannel },
     ...guild.roles.cache
       .filter((role) => role.id !== guild.roles.everyone.id)
-      .map((role) => ({ id: role.id, deny: denied })),
-    { id: owner.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory] },
-    { id: bot.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ManageWebhooks] },
+      .map((role) => ({ id: role.id, deny: PermissionFlagsBits.ViewChannel })),
+    { id: owner.id, allow: viewHistory },
+    { id: bot.id, allow: botPermissions },
   ];
 }
 
@@ -141,17 +142,9 @@ async function setupGuildLogging(guild: Guild): Promise<SetupResult> {
 
     const latest = await loadBotData();
     const stored = latest.loggingWebhooks?.[guild.id]?.[logCategory];
-    let credential: StoredLoggingWebhook | undefined;
-    if (stored) {
-      try {
-        const client = new WebhookClient({ id: stored.id, token: stored.token });
-        const webhook = await client.fetch();
-        if (webhook.channelId === channel.id && webhook.guildId === guild.id) credential = stored;
-        else client.destroy();
-      } catch {
-        credential = undefined;
-      }
-    }
+    const storedWebhook = stored ? guildWebhooks.find((hook) => hook.id === stored.id
+      && hook.channelId === channel!.id && hook.guildId === guild.id) : undefined;
+    let credential: StoredLoggingWebhook | undefined = storedWebhook ? stored : undefined;
 
     if (!credential) {
       const existingHook = guildWebhooks.find((hook) => hook.channelId === channel!.id && hook.name === `${WEBHOOK_NAME_PREFIX}${logCategory}`);
