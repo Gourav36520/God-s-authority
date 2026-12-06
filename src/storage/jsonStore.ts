@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { GuildLoggingConfig, LogCategory, StoredLoggingWebhook } from '../logging/types.js';
 
 export type AuthorityRoleName = 'whole' | 'manager' | 'admin' | 'mod' | 'staff';
 export type AuthorityLevel = 'manager' | 'admin' | 'mod';
@@ -37,6 +38,10 @@ export interface BotData {
   roleConfigurations?: Record<string, string[]>;
   /** All role configuration is isolated by Discord guild ID. */
   guildConfigurations?: Record<string, GuildRoleConfiguration>;
+  /** Private credentials for separate logging webhooks. */
+  loggingWebhooks?: Record<string, Partial<Record<LogCategory, StoredLoggingWebhook>>>;
+  /** Dedicated per-category logging channel configuration. */
+  logging?: Record<string, GuildLoggingConfig>;
 }
 
 const dataFile = new URL('../../.data/bot-data.json', import.meta.url);
@@ -53,11 +58,12 @@ export async function loadBotData(): Promise<BotData> {
   }
 }
 
-/** Persist future staff and role configuration data without introducing a database. */
+/** Persist bot data atomically, keeping webhook credentials private to the bot account. */
 export async function saveBotData(data: BotData): Promise<void> {
   await mkdir(dirname(dataPath), { recursive: true });
   const temporaryPath = `${dataPath}.tmp`;
-  await writeFile(temporaryPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  await writeFile(temporaryPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8', { mode: 0o600 });
+  await chmod(temporaryPath, 0o600);
   await rename(temporaryPath, dataPath);
 }
 

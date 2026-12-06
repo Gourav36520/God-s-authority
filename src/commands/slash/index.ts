@@ -4,8 +4,10 @@ import { addRoleCommand, createRoleCommand, removeRoleCommand } from './roleMana
 import { moderationCommands, untimeoutModerationCommand } from './moderation.js';
 import { staffAppointmentCommand } from './staffAppointment.js';
 import { authorityActionCommands } from './authorityActions.js';
+import { logCommand } from './log.js';
 
 export const slashCommands: SlashCommand[] = [
+  logCommand,
   ...authorityConfigurationCommands,
   staffAppointmentCommand,
   createRoleCommand,
