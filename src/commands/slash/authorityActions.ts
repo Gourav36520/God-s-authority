@@ -233,7 +233,7 @@ const voicekickCommand: SlashCommand = {
       await interaction.reply({ content: `Disconnected ${member} from voice.`, ephemeral: true });
     } catch (error) {
       console.error('[mod-command] Voice disconnect failed:', error);
-      await interaction.reply({ content: apiError(error, 'disconnect this member from voice'), ephemeral: true });
+      await interaction.reply({ content: apiError(error, 'disconnect this member'), ephemeral: true });
     }
   },
 };
@@ -250,13 +250,17 @@ const vcCommand: SlashCommand = {
     if (!botMember || !await requireBotPermission(interaction, botMember, PermissionFlagsBits.MoveMembers)) return;
     const member = await getManageableMember(interaction, guild, botMember);
     if (!member) return;
-    const destination = interaction.options.getChannel('channel', true) as VoiceBasedChannel;
+    const destination = interaction.options.getChannel('channel', true);
+    if (!destination.isVoiceBased()) {
+      await interaction.reply({ content: 'The destination must be a voice channel in this server.', ephemeral: true });
+      return;
+    }
     if (destination.guild.id !== guild.id || !member.voice.channel) {
       await interaction.reply({ content: !member.voice.channel ? 'That member is not connected to voice.' : 'The destination must be a voice channel in this server.', ephemeral: true });
       return;
     }
     try {
-      await member.voice.setChannel(destination, `Moved by ${interaction.user.tag}`);
+      await member.voice.setChannel(destination as VoiceBasedChannel, `Moved by ${interaction.user.tag}`);
       await interaction.reply({ content: `Moved ${member} to ${destination}.`, ephemeral: true });
     } catch (error) {
       console.error('[mod-command] Voice move failed:', error);

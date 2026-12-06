@@ -64,13 +64,10 @@ function responseIndicator(text: string): string | undefined {
 }
 
 function embedData(source: EmbedInput): APIEmbed {
-  if ('toJSON' in source && typeof source.toJSON === 'function') {
-    return source.toJSON() as APIEmbed;
-  }
-  return source as APIEmbed;
+  return EmbedBuilder.from(source).toJSON();
 }
 
-function brandEmbeds(content?: string, embeds: readonly EmbedInput[] = []): EmbedBuilder[] {
+function brandEmbeds(content?: string, embeds: readonly (APIEmbed | JSONEncodable<APIEmbed>)[] = []): EmbedBuilder[] {
   if (embeds.length > 0) {
     return embeds.map((source) => {
       const data = embedData(source);

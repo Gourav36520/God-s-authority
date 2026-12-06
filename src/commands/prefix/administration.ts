@@ -12,7 +12,7 @@ async function purge(message: Message, args: string[]) {
   if (!await hasBotPermission(message, PermissionFlagsBits.ManageMessages)) return;
   const deleted = await purgeMessages(count,
     (limit, before) => channel.messages.fetch({ limit, ...(before ? { before } : {}) }),
-    (messages, filterOld) => channel.bulkDelete(messages, filterOld), message.id);
+    (messages, filterOld) => channel.bulkDelete(messages.map(({ id }) => id), filterOld), message.id);
   await message.reply(`Deleted ${deleted} message(s).`);
 }
 
