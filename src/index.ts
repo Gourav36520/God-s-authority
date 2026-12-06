@@ -4,14 +4,19 @@ import { handleInteraction } from './handlers/slashCommandHandler.js';
 import { handlePrefixMessage } from './handlers/prefixCommandHandler.js';
 import { prefixCommands } from './commands/prefix/index.js';
 import { slashCommands } from './commands/slash/index.js';
+import { registerLoggingEventListeners } from './logging/eventLogger.js';
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildModeration,
   ],
 });
+
+registerLoggingEventListeners(client);
 
 client.once('ready', (readyClient) => {
   console.info(`[startup] Logged in as ${readyClient.user.tag}`);
