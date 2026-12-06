@@ -2,13 +2,13 @@ import {
   AuditLogEvent,
   EmbedBuilder,
   WebhookClient,
-  type AuditLogEvent as AuditLogEntry,
-  type Channel,
   type Client,
   type Guild,
   type GuildAuditLogsEntry,
+  type GuildBasedChannel,
   type GuildMember,
   type Message,
+  type PartialMessage,
   type Role,
 } from 'discord.js';
 import { loadBotData } from '../storage/jsonStore.js';
@@ -64,11 +64,17 @@ async function sendLog(guild: Guild, category: LogCategory, embed: EmbedBuilder)
   }
 }
 
-function memberField(member: GuildMember): string {
+function safely<Args extends unknown[]>(eventName: string, handler: (...args: Args) => Promise<void>): (...args: Args) => void {
+  return (...args) => {
+    void handler(...args).catch((error: unknown) => console.error(`[logging] ${eventName} listener failed:`, error));
+  };
+}
+
+function memberDescription(member: GuildMember): string {
   return `${member.user.tag} (${member.id})`;
 }
 
-async function messageLog(message: Message, title: string, description: string): Promise<void> {
+async function logMessage(message: Message | PartialMessage, title: string, description: string): Promise<void> {
   const guild = message.guild;
   if (!guild) return;
   await sendLog(guild, 'messages', logEmbed(title, description, [
@@ -78,26 +84,26 @@ async function messageLog(message: Message, title: string, description: string):
   ]));
 }
 
-async function handleMessageUpdate(oldMessage: Message, newMessage: Message): Promise<void> {
-  const message = newMessage.partial ? await newMessage.fetch().catch(() => newMessage) : newMessage;
-  const old = oldMessage.partial ? await oldMessage.fetch().catch(() => oldMessage) : oldMessage;
-  if (old.content === message.content && old.attachments.size === message.attachments.size) return;
-  await messageLog(message, 'Message edited', `Before: ${truncate(old.content || '(content unavailable)', 1_500)}\nAfter: ${truncate(message.content || '(content unavailable)', 1_500)}`);
+async function onMessageUpdate(oldMessage: Message | PartialMessage, newMessage: Message | PartialMessage): Promise<void> {
+  const oldResolved = oldMessage.partial ? await oldMessage.fetch().catch(() => oldMessage) : oldMessage;
+  const newResolved = newMessage.partial ? await newMessage.fetch().catch(() => newMessage) : newMessage;
+  if (oldResolved.content === newResolved.content
+    && oldResolved.attachments.size === newResolved.attachments.size) return;
+  await logMessage(newResolved, 'Message edited',
+    `Before: ${truncate(oldResolved.content || '(content unavailable)', 1_500)}\nAfter: ${truncate(newResolved.content || '(content unavailable)', 1_500)}`);
 }
 
-async function handleMessageDelete(message: Message): Promise<void> {
+async function onMessageDelete(message: Message | PartialMessage): Promise<void> {
   const resolved = message.partial ? await message.fetch().catch(() => message) : message;
-  await messageLog(resolved, 'Message deleted', truncate(resolved.content || '(content unavailable)', 1_500));
+  await logMessage(resolved, 'Message deleted', truncate(resolved.content || '(content unavailable)', 1_500));
 }
 
-function auditCategory(action: AuditLogEvent): LogCategory[] {
-  const routes = new Set<AuditLogEvent>([
-    AuditLogEvent.MemberKick,
-    AuditLogEvent.MemberBanAdd,
-    AuditLogEvent.MemberPrune,
-    AuditLogEvent.MemberUpdate,
-  ]);
-  const security = new Set<AuditLogEvent>([
+function auditCategories(action: AuditLogEvent): LogCategory[] {
+  const categories: LogCategory[] = [];
+  if ([AuditLogEvent.MemberKick, AuditLogEvent.MemberBanAdd, AuditLogEvent.MemberPrune, AuditLogEvent.MemberUpdate].includes(action)) {
+    categories.push('moderation');
+  }
+  if ([
     AuditLogEvent.BotAdd,
     AuditLogEvent.GuildUpdate,
     AuditLogEvent.WebhookCreate,
@@ -108,8 +114,8 @@ function auditCategory(action: AuditLogEvent): LogCategory[] {
     AuditLogEvent.IntegrationCreate,
     AuditLogEvent.IntegrationUpdate,
     AuditLogEvent.IntegrationDelete,
-  ]);
-  const antinuke = new Set<AuditLogEvent>([
+  ].includes(action)) categories.push('security');
+  if ([
     AuditLogEvent.MemberKick,
     AuditLogEvent.MemberBanAdd,
     AuditLogEvent.RoleCreate,
@@ -123,11 +129,7 @@ function auditCategory(action: AuditLogEvent): LogCategory[] {
     AuditLogEvent.WebhookDelete,
     AuditLogEvent.BotAdd,
     AuditLogEvent.GuildUpdate,
-  ]);
-  const categories: LogCategory[] = [];
-  if (routes.has(action)) categories.push('moderation');
-  if (security.has(action)) categories.push('security');
-  if (antinuke.has(action)) categories.push('antinuke');
+  ].includes(action)) categories.push('antinuke');
   return categories;
 }
 
@@ -144,71 +146,61 @@ function auditFields(entry: GuildAuditLogsEntry): Array<{ name: string; value: s
   return fields;
 }
 
-async function handleAuditEntry(entry: GuildAuditLogsEntry, guild: Guild): Promise<void> {
-  const categories = auditCategory(entry.action);
+async function onAuditLogEntry(entry: GuildAuditLogsEntry, guild: Guild): Promise<void> {
+  const categories = auditCategories(entry.action);
   if (!categories.length) return;
   const embed = logEmbed('Guild audit event', `Audit entry ${entry.id}`, auditFields(entry));
   await Promise.all(categories.map((category) => sendLog(guild, category, embed)));
-}
-
-function handleSafely(name: string, handler: (...args: never[]) => Promise<void>): (...args: never[]) => void {
-  return (...args) => {
-    void handler(...args).catch((error: unknown) => console.error(`[logging] ${name} listener failed:`, error));
-  };
 }
 
 export function registerLoggingEventListeners(client: Client): void {
   if (registeredClients.has(client)) return;
   registeredClients.add(client);
 
-  client.on('messageUpdate', handleSafely('messageUpdate', handleMessageUpdate as (...args: never[]) => Promise<void>));
-  client.on('messageDelete', handleSafely('messageDelete', handleMessageDelete as (...args: never[]) => Promise<void>));
-  client.on('guildMemberAdd', handleSafely('guildMemberAdd', async (member: GuildMember) => {
-    await sendLog(member.guild, 'members', logEmbed('Member joined', memberField(member)));
-  }) as (...args: never[]) => void);
-  client.on('guildMemberRemove', handleSafely('guildMemberRemove', async (member: GuildMember) => {
-    await sendLog(member.guild, 'members', logEmbed('Member left', memberField(member)));
-  }) as (...args: never[]) => void);
-  client.on('guildMemberUpdate', handleSafely('guildMemberUpdate', async (oldMember: GuildMember, newMember: GuildMember) => {
-    const before = oldMember.roles.cache.map((role) => role.id).sort().join(', ') || '(none)';
-    const after = newMember.roles.cache.map((role) => role.id).sort().join(', ') || '(none)';
-    await sendLog(newMember.guild, 'members', logEmbed('Member updated', memberField(newMember), [
+  client.on('messageUpdate', safely('messageUpdate', onMessageUpdate));
+  client.on('messageDelete', safely('messageDelete', onMessageDelete));
+  client.on('guildMemberAdd', safely('guildMemberAdd', async (member: GuildMember) => {
+    await sendLog(member.guild, 'members', logEmbed('Member joined', memberDescription(member)));
+  }));
+  client.on('guildMemberRemove', safely('guildMemberRemove', async (member: GuildMember) => {
+    await sendLog(member.guild, 'members', logEmbed('Member left', memberDescription(member)));
+  }));
+  client.on('guildMemberUpdate', safely('guildMemberUpdate', async (oldMember: GuildMember, newMember: GuildMember) => {
+    await sendLog(newMember.guild, 'members', logEmbed('Member updated', memberDescription(newMember), [
       { name: 'Nickname before', value: oldMember.nickname ?? '(none)' },
       { name: 'Nickname after', value: newMember.nickname ?? '(none)' },
-      { name: 'Roles before', value: before },
-      { name: 'Roles after', value: after },
+      { name: 'Roles before', value: oldMember.roles.cache.map((role) => role.id).sort().join(', ') || '(none)' },
+      { name: 'Roles after', value: newMember.roles.cache.map((role) => role.id).sort().join(', ') || '(none)' },
     ]));
-  }) as (...args: never[]) => void);
-  client.on('channelCreate', handleSafely('channelCreate', async (channel: Channel) => {
-    if (channel.guild) await sendLog(channel.guild, 'channels', logEmbed('Channel created', `${channel.name} (${channel.id})`));
-  }) as (...args: never[]) => void);
-  client.on('channelDelete', handleSafely('channelDelete', async (channel: Channel) => {
-    if (channel.guild) await sendLog(channel.guild, 'channels', logEmbed('Channel deleted', `${channel.name} (${channel.id})`));
-  }) as (...args: never[]) => void);
-  client.on('channelUpdate', handleSafely('channelUpdate', async (oldChannel: Channel, newChannel: Channel) => {
-    if (newChannel.guild) await sendLog(newChannel.guild, 'channels', logEmbed('Channel updated', `${oldChannel.name} (${newChannel.id})`, [
+  }));
+  client.on('channelCreate', safely('channelCreate', async (channel: GuildBasedChannel) => {
+    await sendLog(channel.guild, 'channels', logEmbed('Channel created', `${channel.name} (${channel.id})`));
+  }));
+  client.on('channelDelete', safely('channelDelete', async (channel: GuildBasedChannel) => {
+    await sendLog(channel.guild, 'channels', logEmbed('Channel deleted', `${channel.name} (${channel.id})`));
+  }));
+  client.on('channelUpdate', safely('channelUpdate', async (oldChannel: GuildBasedChannel, newChannel: GuildBasedChannel) => {
+    await sendLog(newChannel.guild, 'channels', logEmbed('Channel updated', `${oldChannel.name} (${newChannel.id})`, [
       { name: 'Name before', value: oldChannel.name },
       { name: 'Name after', value: newChannel.name },
       { name: 'Type', value: String(newChannel.type) },
     ]));
-  }) as (...args: never[]) => void);
-  client.on('roleCreate', handleSafely('roleCreate', async (role: Role) => {
+  }));
+  client.on('roleCreate', safely('roleCreate', async (role: Role) => {
     await sendLog(role.guild, 'roles', logEmbed('Role created', `${role.name} (${role.id})`));
-  }) as (...args: never[]) => void);
-  client.on('roleDelete', handleSafely('roleDelete', async (role: Role) => {
+  }));
+  client.on('roleDelete', safely('roleDelete', async (role: Role) => {
     await sendLog(role.guild, 'roles', logEmbed('Role deleted', `${role.name} (${role.id})`));
-  }) as (...args: never[]) => void);
-  client.on('roleUpdate', handleSafely('roleUpdate', async (oldRole: Role, newRole: Role) => {
+  }));
+  client.on('roleUpdate', safely('roleUpdate', async (oldRole: Role, newRole: Role) => {
     await sendLog(newRole.guild, 'roles', logEmbed('Role updated', `${newRole.name} (${newRole.id})`, [
       { name: 'Name before', value: oldRole.name },
       { name: 'Name after', value: newRole.name },
       { name: 'Permissions before', value: oldRole.permissions.bitfield.toString() },
       { name: 'Permissions after', value: newRole.permissions.bitfield.toString() },
     ]));
-  }) as (...args: never[]) => void);
-  client.on('guildAuditLogEntryCreate', handleSafely('guildAuditLogEntryCreate', handleAuditEntry as (...args: never[]) => Promise<void>));
+  }));
+  client.on('guildAuditLogEntryCreate', safely('guildAuditLogEntryCreate', onAuditLogEntry));
 
-  console.info('[logging] Registered message, member, channel, role, moderation, security, and antinuke event listeners.');
+  console.info('[logging] Registered message, member, channel, role, moderation, security, and antinuke listeners.');
 }
-
-void (0 as unknown as AuditLogEntry);
